@@ -334,7 +334,6 @@ fun SearchOverlay(apps: List<AppItem>, cols: Int, onClose: () -> Unit, onLaunch:
     var query by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     BackHandler(enabled = true) { onClose() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
 
     val q = query.trim().lowercase()
     val results: List<AppItem> = if (q.isEmpty()) {

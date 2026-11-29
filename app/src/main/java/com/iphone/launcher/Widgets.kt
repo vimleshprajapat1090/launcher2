@@ -12,6 +12,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.positionChange
+import kotlin.math.abs
 import android.content.Context
 import android.content.Intent
 import android.os.Environment
@@ -97,6 +102,7 @@ val WIDGET_CATALOG = listOf(
 // FREE-FORM WIDGETS
 // Har widget kisi bhi page (Today ya home) par kahin bhi rakh sakte ho
 // aur kone ke button se jitna chaho utna bada / chhota kar sakte ho.
+// Widgets ek dusre ke upar nahi baithte.
 // ---------------------------------------------------------------
 
 fun isLargeWidget(id: String): Boolean = id == "calendar" || id == "notes"
@@ -106,9 +112,13 @@ fun isWideWidget(id: String): Boolean = id == "week"
 // page: 0 = Today, 1.. = home pages. x, y, w, h dp me.
 class WPlace(val page: Int, val x: Float, val y: Float, val w: Float, val h: Float)
 
+private fun overlaps(a: WPlace, b: WPlace): Boolean =
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+
 object WidgetStore {
     val places = mutableStateMapOf<String, WPlace>()
     val selected = mutableStateOf<String?>(null)
+    var homeH = 0f
     private var loaded = false
 
     fun ensureLoaded(ctx: Context) {
@@ -143,38 +153,165 @@ object WidgetStore {
         } catch (e: Exception) {
         }
     }
+
+    // Agar widget kisi dusre widget ke upar aa gaya ho to usse sabse paas ki khaali jagah par le jao
+    fun settle(ctx: Context, id: String, enabled: List<String>, pageCount: Int, maxW: Float, maxH: Float) {
+        val me = places[id] ?: return
+        val pg = minOf(me.page, pageCount)
+        val others = ArrayList<WPlace>()
+        for (o in enabled) {
+            if (o == id) continue
+            val p = places[o] ?: continue
+            if (minOf(p.page, pageCount) == pg) others.add(p)
+        }
+        if (others.none { overlaps(me, it) }) return
+
+        val gap = 12f
+        val cands = ArrayList<Pair<Float, Float>>()
+        for (o in others) {
+            cands.add(Pair(o.x + o.w + gap, me.y))
+            cands.add(Pair(o.x - me.w - gap, me.y))
+            cands.add(Pair(me.x, o.y + o.h + gap))
+            cands.add(Pair(me.x, o.y - me.h - gap))
+            cands.add(Pair(o.x, o.y + o.h + gap))
+            cands.add(Pair(o.x + o.w + gap, o.y))
+        }
+        var best: WPlace? = null
+        var bestD = Float.MAX_VALUE
+        for (c in cands) {
+            val cx = c.first
+            val cy = c.second
+            if (cx < 0f || cy < 0f || cx + me.w > maxW || cy + me.h > maxH) continue
+            val t = WPlace(me.page, cx, cy, me.w, me.h)
+            if (others.any { overlaps(t, it) }) continue
+            val d = abs(cx - me.x) + abs(cy - me.y)
+            if (d < bestD) {
+                bestD = d
+                best = t
+            }
+        }
+        if (best != null) {
+            places[id] = best
+            save(ctx)
+        }
+    }
 }
 
-// Jin widgets ki jagah abhi tak tay nahi hui, unhe Today page pe saaf tarah se laga do
+private fun defaultSize(id: String, full: Float): Pair<Float, Float> {
+    if (isLargeWidget(id)) return Pair(minOf(full, 360f), 260f)
+    if (isWideWidget(id)) return Pair(minOf(full, 360f), 128f)
+    val w = if (full >= 2f * 164f + 12f) 164f else ((full - 12f) / 2f).coerceAtLeast(100f)
+    return Pair(w, 150f)
+}
+
+// Jin widgets ki jagah abhi tak tay nahi hui, unhe Today page pe line se laga do
 private fun defaultPlaces(ids: List<String>, availW: Float, startY: Float): Map<String, WPlace> {
     val out = HashMap<String, WPlace>()
     val margin = 16f
     val gap = 12f
     val full = (availW - margin * 2f).coerceAtLeast(120f)
-    val half = ((full - gap) / 2f).coerceAtLeast(100f)
+    var x = margin
     var y = startY
-    var col = 0
+    var rowH = 0f
     for (id in ids) {
-        if (isLargeWidget(id) || isWideWidget(id)) {
-            if (col == 1) {
-                y += 150f + gap
-                col = 0
+        val sz = defaultSize(id, full)
+        if (x > margin && x + sz.first > margin + full + 0.5f) {
+            x = margin
+            y += rowH + gap
+            rowH = 0f
+        }
+        out[id] = WPlace(0, x, y, sz.first, sz.second)
+        x += sz.first + gap
+        rowH = maxOf(rowH, sz.second)
+    }
+    return out
+}
+
+private class WLayout(val shown: List<Pair<String, WPlace>>, val defaults: Map<String, WPlace>)
+
+private fun layoutFor(page: Int, enabled: List<String>, availW: Float, pageCount: Int): WLayout {
+    val places = WidgetStore.places
+    val lacking = enabled.filter { places[it] == null }
+    var startY = 96f
+    for (id in enabled) {
+        val p = places[id]
+        if (p != null && minOf(p.page, pageCount) == 0) startY = maxOf(startY, p.y + p.h + 12f)
+    }
+    val defaults: Map<String, WPlace> =
+        if (page == 0) defaultPlaces(lacking, availW, startY) else emptyMap()
+    val shown = ArrayList<Pair<String, WPlace>>()
+    for (id in enabled) {
+        val st = places[id]
+        if (st != null) {
+            if (minOf(st.page, pageCount) == page) shown.add(Pair(id, st))
+        } else if (page == 0) {
+            val d = defaults[id]
+            if (d != null) shown.add(Pair(id, d))
+        }
+    }
+    return WLayout(shown, defaults)
+}
+
+private class LayerEnv(
+    val enabled: List<String>,
+    val defaults: Map<String, WPlace>,
+    val availW: Float,
+    val availH: Float,
+    val pageCount: Int,
+    val page: Int
+)
+
+// Widget par: long-press karke seedha pakde-pakde kheencho, ya pehle se chuna ho to seedha kheencho
+private suspend fun PointerInputScope.widgetMoveGestures(
+    isSelected: () -> Boolean,
+    onSelect: () -> Unit,
+    onMove: (Offset) -> Unit,
+    onEnd: () -> Unit
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val slop = viewConfiguration.touchSlop
+        var started = false
+        if (!isSelected()) {
+            val gone = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                var done = false
+                while (!done) {
+                    val event = awaitPointerEvent()
+                    val c = event.changes.firstOrNull { it.id == down.id }
+                    if (c == null || !c.pressed || (c.position - down.position).getDistance() > slop) {
+                        done = true
+                    }
+                }
+                true
             }
-            val h = if (isWideWidget(id)) 128f else 260f
-            out[id] = WPlace(0, margin, y, full, h)
-            y += h + gap
-        } else {
-            val x = margin + col * (half + gap)
-            out[id] = WPlace(0, x, y, half, 150f)
-            if (col == 0) {
-                col = 1
+            if (gone != null) return@awaitEachGesture
+            onSelect()
+            started = true
+        }
+        var total = Offset.Zero
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) {
+                if (started) {
+                    change.consume()
+                    onEnd()
+                }
+                break
+            }
+            if (started) {
+                change.consume()
+                onMove(change.positionChange())
             } else {
-                col = 0
-                y += 150f + gap
+                total += change.positionChange()
+                if (total.getDistance() > slop) {
+                    started = true
+                    change.consume()
+                    onMove(total)
+                }
             }
         }
     }
-    return out
 }
 
 @Composable
@@ -210,27 +347,11 @@ fun WidgetLayer(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val availW = maxWidth.value
         val availH = maxHeight.value
-        val places = WidgetStore.places
-
-        val lacking = enabled.filter { places[it] == null }
-        var startY = 96f
-        for (id in enabled) {
-            val p = places[id]
-            if (p != null && p.page == 0) startY = maxOf(startY, p.y + p.h + 12f)
-        }
-        val defaults: Map<String, WPlace> =
-            if (page == 0) defaultPlaces(lacking, availW, startY) else emptyMap()
-
-        val shown = ArrayList<Pair<String, WPlace>>()
-        for (id in enabled) {
-            val st = places[id]
-            if (st != null) {
-                if (minOf(st.page, pageCount) == page) shown.add(Pair(id, st))
-            } else if (page == 0) {
-                val d = defaults[id]
-                if (d != null) shown.add(Pair(id, d))
-            }
-        }
+        if (page >= 1) WidgetStore.homeH = availH
+        val lay = layoutFor(page, enabled, availW, pageCount)
+        val shown = lay.shown
+        val env = rememberUpdatedState(LayerEnv(enabled, lay.defaults, availW, availH, pageCount, page))
+        val settleH = if (page == 0) 100000f else availH
 
         shown.forEach { entry ->
             val id = entry.first
@@ -238,44 +359,50 @@ fun WidgetLayer(
             key(id) {
                 val sel = WidgetStore.selected.value == id
                 val cur = rememberUpdatedState(place)
+                val select: () -> Unit = {
+                    val e = env.value
+                    for ((k, v) in e.defaults) {
+                        if (WidgetStore.places[k] == null) WidgetStore.places[k] = v
+                    }
+                    WidgetStore.selected.value = id
+                    WidgetStore.save(ctx)
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+                val selectRef = rememberUpdatedState(select)
                 Box(
                     Modifier.offset(x = place.x.dp, y = place.y.dp)
                         .size(width = place.w.dp, height = place.h.dp)
                 ) {
                     WidgetCard(
                         Modifier.fillMaxSize()
-                            .then(
-                                if (sel) {
-                                    Modifier.pointerInput(id) {
-                                        detectDragGestures(
-                                            onDragEnd = { WidgetStore.save(ctx) },
-                                            onDragCancel = { WidgetStore.save(ctx) }
-                                        ) { change, drag ->
-                                            change.consume()
-                                            val p = cur.value
-                                            val nx = (p.x + drag.x / density).coerceIn(0f, maxOf(0f, availW - p.w))
-                                            val ny = (p.y + drag.y / density).coerceIn(0f, maxOf(0f, availH - p.h))
-                                            WidgetStore.places[id] = WPlace(p.page, nx, ny, p.w, p.h)
-                                        }
+                            .pointerInput(id) {
+                                widgetMoveGestures(
+                                    isSelected = { WidgetStore.selected.value == id },
+                                    onSelect = { selectRef.value() },
+                                    onMove = { d ->
+                                        val e = env.value
+                                        val p = WidgetStore.places[id] ?: cur.value
+                                        val nx = (p.x + d.x / density).coerceIn(0f, maxOf(0f, e.availW - p.w))
+                                        val ny = (p.y + d.y / density).coerceIn(0f, maxOf(0f, e.availH - p.h))
+                                        WidgetStore.places[id] = WPlace(p.page, nx, ny, p.w, p.h)
+                                    },
+                                    onEnd = {
+                                        val e = env.value
+                                        WidgetStore.settle(
+                                            ctx, id, e.enabled, e.pageCount, e.availW,
+                                            if (e.page == 0) 100000f else e.availH
+                                        )
+                                        WidgetStore.save(ctx)
                                     }
-                                } else {
-                                    Modifier
-                                }
-                            )
+                                )
+                            }
                             .combinedClickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = {
                                     if (WidgetStore.selected.value != id) openWidgetTarget(ctx, id)
                                 },
-                                onLongClick = {
-                                    for ((k, v) in defaults) {
-                                        if (WidgetStore.places[k] == null) WidgetStore.places[k] = v
-                                    }
-                                    WidgetStore.selected.value = id
-                                    WidgetStore.save(ctx)
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                }
+                                onLongClick = { selectRef.value() }
                             )
                     ) {
                         WidgetBody(
@@ -303,10 +430,22 @@ fun WidgetLayer(
                                         onDragCancel = { WidgetStore.save(ctx) }
                                     ) { change, drag ->
                                         change.consume()
-                                        val p = cur.value
-                                        val nw = (p.w + drag.x / density).coerceIn(96f, maxOf(96f, availW - p.x))
-                                        val nh = (p.h + drag.y / density).coerceIn(80f, maxOf(80f, availH - p.y))
-                                        WidgetStore.places[id] = WPlace(p.page, p.x, p.y, nw, nh)
+                                        val e = env.value
+                                        val p = WidgetStore.places[id] ?: cur.value
+                                        val nw = (p.w + drag.x / density).coerceIn(96f, maxOf(96f, e.availW - p.x))
+                                        val nh = (p.h + drag.y / density).coerceIn(80f, maxOf(80f, e.availH - p.y))
+                                        val cand = WPlace(p.page, p.x, p.y, nw, nh)
+                                        val pg = minOf(p.page, e.pageCount)
+                                        var blocked = false
+                                        for (o in e.enabled) {
+                                            if (o == id) continue
+                                            val q = WidgetStore.places[o] ?: continue
+                                            if (minOf(q.page, e.pageCount) == pg && overlaps(cand, q) && !overlaps(p, q)) {
+                                                blocked = true
+                                                break
+                                            }
+                                        }
+                                        if (!blocked) WidgetStore.places[id] = cand
                                     }
                                 },
                             contentAlignment = Alignment.Center
@@ -332,7 +471,22 @@ fun WidgetLayer(
             val move: (Int) -> Unit = { dir ->
                 val np = (page + dir).coerceIn(0, pageCount)
                 if (np != page) {
-                    WidgetStore.places[selId] = WPlace(np, sp.x, sp.y, sp.w, sp.h)
+                    val w = minOf(sp.w, maxOf(96f, availW - 16f))
+                    val landing: WPlace
+                    if (np == 0) {
+                        var y = 96f
+                        for (o in enabled) {
+                            if (o == selId) continue
+                            val q = WidgetStore.places[o] ?: continue
+                            if (minOf(q.page, pageCount) == 0) y = maxOf(y, q.y + q.h + 12f)
+                        }
+                        landing = WPlace(0, maxOf(0f, (availW - w) / 2f), y, w, sp.h)
+                    } else {
+                        val hh = if (WidgetStore.homeH > 0f) WidgetStore.homeH else 600f
+                        landing = WPlace(np, maxOf(0f, (availW - w) / 2f), maxOf(8f, hh - sp.h - 12f), w, sp.h)
+                    }
+                    WidgetStore.places[selId] = landing
+                    WidgetStore.settle(ctx, selId, enabled, pageCount, availW, if (np == 0) 100000f else maxOf(hh0(), 600f))
                     WidgetStore.save(ctx)
                     Toast.makeText(
                         ctx,
@@ -369,7 +523,9 @@ fun WidgetLayer(
     }
 }
 
-// Today page: upar title, neeche free-form widgets
+private fun hh0(): Float = if (WidgetStore.homeH > 0f) WidgetStore.homeH else 600f
+
+// Today page: upar title, neeche free-form widgets (zyada hon to neeche scroll hota hai)
 @Composable
 fun TodayPage(
     selected: List<String>,
@@ -388,45 +544,58 @@ fun TodayPage(
     onRemove: (String) -> Unit = {},
     pageCount: Int = 1
 ) {
+    val ctx = LocalContext.current
+    remember { WidgetStore.ensureLoaded(ctx) }
     val data = rememberWidgetData()
-    Box(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Today", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                Text(data.full, color = Color(0xFFB0B0B5), fontSize = 14.sp)
-            }
-            Box(
-                Modifier.clip(RoundedCornerShape(20.dp))
-                    .background(Color(0x55FFFFFF))
-                    .clickable { onPick() }
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Text("+ Widget", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    val scroll = rememberScrollState()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val viewH = maxHeight.value
+        val lay = layoutFor(0, selected, maxWidth.value, pageCount)
+        var bottom = 0f
+        for (e in lay.shown) bottom = maxOf(bottom, e.second.y + e.second.h)
+        val contentH = maxOf(viewH, bottom + 240f)
+
+        Box(Modifier.fillMaxSize().verticalScroll(scroll)) {
+            Box(Modifier.fillMaxWidth().height(contentH.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Today", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                        Text(data.full, color = Color(0xFFB0B0B5), fontSize = 14.sp)
+                    }
+                    Box(
+                        Modifier.clip(RoundedCornerShape(20.dp))
+                            .background(Color(0x55FFFFFF))
+                            .clickable { onPick() }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text("+ Widget", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (selected.isEmpty()) {
+                    Text(
+                        "Koi widget nahi hai. Upar + Widget dabao.",
+                        color = Color(0xFFB0B0B5),
+                        fontSize = 14.sp,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+                WidgetLayer(
+                    page = 0,
+                    enabled = selected,
+                    weather = weather,
+                    battery = battery,
+                    media = media,
+                    notes = notes,
+                    onNotes = onNotes,
+                    onWeatherClick = onWeatherClick,
+                    onRemove = onRemove,
+                    pageCount = pageCount
+                )
             }
         }
-        if (selected.isEmpty()) {
-            Text(
-                "Koi widget nahi hai. Upar + Widget dabao.",
-                color = Color(0xFFB0B0B5),
-                fontSize = 14.sp,
-                modifier = Modifier.align(Alignment.Center)
-            )
-        }
-        WidgetLayer(
-            page = 0,
-            enabled = selected,
-            weather = weather,
-            battery = battery,
-            media = media,
-            notes = notes,
-            onNotes = onNotes,
-            onWeatherClick = onWeatherClick,
-            onRemove = onRemove,
-            pageCount = pageCount
-        )
     }
 }
 
