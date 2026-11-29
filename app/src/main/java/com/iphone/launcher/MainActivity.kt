@@ -351,6 +351,7 @@ fun IconGrid(
     cols: Int,
     iconSize: Dp,
     pageIndex: Int,
+    blocked: Set<Int> = emptySet(),
     showLabels: Boolean,
     editing: Boolean,
     wiggle: State<Float>,
@@ -366,6 +367,20 @@ fun IconGrid(
     val dragging = ctrl.app
     val draggingFolder = ctrl.folderName
     val arr = remember { FloatArray(5) }
+    // har khane ke liye icon ka number (-1 = widget ka khana, khaali)
+    val slots = remember(blocked, rowCount, cols) {
+        val a = IntArray(rowCount * cols)
+        var n = 0
+        for (q in 0 until rowCount * cols) {
+            if (q in blocked) {
+                a[q] = -1
+            } else {
+                a[q] = n
+                n++
+            }
+        }
+        a
+    }
 
     DisposableEffect(pageIndex) {
         ctrl.pageGrids[pageIndex] = arr
@@ -389,7 +404,7 @@ fun IconGrid(
                         Modifier.weight(1f).fillMaxHeight(),
                         contentAlignment = Alignment.TopCenter
                     ) {
-                        items.getOrNull(r * cols + c)?.let { item ->
+                        (if (slots[r * cols + c] >= 0) items.getOrNull(slots[r * cols + c]) else null)?.let { item ->
                             when (item) {
                                 is HomeItem.AppEntry -> AppIcon(
                                     app = item.app,
@@ -850,10 +865,16 @@ fun LauncherScreen(
         val rows = ((maxHeight.value - 290f) / 100f).toInt().coerceIn(2, 8)
         val capacity = cols * rows
         val showHomeWidgets = false
-        val firstRows = if (showHomeWidgets) (rows - 2).coerceAtLeast(0) else rows
-        val firstCount = cols * firstRows
-        val pages: List<List<HomeItem>> =
-            listOf(items.take(firstCount)) + items.drop(firstCount).chunked(capacity)
+        val firstRows = rows
+        val firstCount = capacity
+        // Widget jis khane par baitha ho, icons use chhod kar baaki khanon me lagte hain
+        remember { WidgetStore.ensureLoaded(context) }
+        val gridCellW = ((maxWidth.value - 24f) / cols).coerceAtLeast(40f)
+        val layoutState = remember(items, widgets, cols, rows, gridCellW) {
+            androidx.compose.runtime.derivedStateOf { buildPageLayout(items, widgets, cols, rows, gridCellW) }
+        }
+        val pageLayout = layoutState.value
+        val pages: List<List<HomeItem>> = pageLayout.pages
         val pagerState = rememberPagerState(initialPage = 1, pageCount = { pages.size + 2 })
 
         val dockCount = dock.size.coerceAtLeast(1)
@@ -888,8 +909,14 @@ fun LauncherScreen(
             val row = relY.toInt().coerceIn(0, rowsHere - 1)
             val fx = relX - col
             val fy = relY - row
-            val merge = relX >= 0f && relY >= 0f && fx in 0.2f..0.8f && fy in 0.05f..0.85f
-            val idx = g[3].toInt() + row * cols + col
+            val cell = row * cols + col
+            val blockedHere = pageLayout.blocked.getOrNull(pagerState.currentPage - 1) ?: emptySet()
+            var freeBefore = 0
+            for (q in 0 until cell) {
+                if (q !in blockedHere) freeBefore++
+            }
+            val merge = relX >= 0f && relY >= 0f && fx in 0.2f..0.8f && fy in 0.05f..0.85f && cell !in blockedHere
+            val idx = g[3].toInt() + freeBefore
             if (app != null) {
                 handleDrop(app, idx, merge)
             } else if (folderName != null) {
@@ -1050,8 +1077,9 @@ fun LauncherScreen(
                                 }
                                 IconGrid(
                                     items = pages[pageIndex],
-                                    baseIndex = if (pageIndex == 0) 0 else firstCount + (pageIndex - 1) * capacity,
-                                    rowCount = if (pageIndex == 0) firstRows else rows,
+                                    baseIndex = pageLayout.bases[pageIndex],
+                                    blocked = pageLayout.blocked[pageIndex],
+                                    rowCount = rows,
                                     cols = cols,
                                     iconSize = iconSize,
                                     pageIndex = pageIndex,

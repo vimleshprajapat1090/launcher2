@@ -599,6 +599,67 @@ fun TodayPage(
     }
 }
 
+// Home page ke jin icon-khanon par widget baitha hai unki list.
+// Icons un khanon ko chhod kar baaki khanon me lagte hain.
+fun blockedCellsFor(homePage: Int, enabled: List<String>, cols: Int, rows: Int, cellW: Float): Set<Int> {
+    val out = HashSet<Int>()
+    val gx = 12f
+    val gy = 8f
+    val cellH = 100f
+    for (id in enabled) {
+        val p = WidgetStore.places[id] ?: continue
+        if (p.page != homePage) continue
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val cx = gx + c * cellW
+                val cy = gy + r * cellH
+                if (p.x < cx + cellW - 4f && cx + 4f < p.x + p.w && p.y < cy + cellH - 4f && cy + 4f < p.y + p.h) {
+                    out.add(r * cols + c)
+                }
+            }
+        }
+    }
+    return out
+}
+
+class PageLayout(
+    val pages: List<List<HomeItem>>,
+    val blocked: List<Set<Int>>,
+    val bases: List<Int>
+) {
+    override fun equals(other: Any?): Boolean =
+        other is PageLayout && pages == other.pages && blocked == other.blocked && bases == other.bases
+
+    override fun hashCode(): Int = pages.hashCode() * 31 + blocked.hashCode()
+}
+
+// Icons ko pages me baanto, widget wale khane chhod ke
+fun buildPageLayout(items: List<HomeItem>, enabled: List<String>, cols: Int, rows: Int, cellW: Float): PageLayout {
+    var widgetPageMax = 0
+    for (id in enabled) {
+        val p = WidgetStore.places[id]
+        if (p != null && p.page > widgetPageMax) widgetPageMax = p.page
+    }
+    val capacity = cols * rows
+    val pageList = ArrayList<List<HomeItem>>()
+    val blockedList = ArrayList<Set<Int>>()
+    val bases = ArrayList<Int>()
+    var start = 0
+    var pi = 0
+    while (pi < 60) {
+        val blocked = blockedCellsFor(pi + 1, enabled, cols, rows, cellW)
+        val cap = maxOf(0, capacity - blocked.size)
+        val end = minOf(start + cap, items.size)
+        pageList.add(items.subList(start, end).toList())
+        blockedList.add(blocked)
+        bases.add(start)
+        start = end
+        pi++
+        if (start >= items.size && pi >= widgetPageMax) break
+    }
+    return PageLayout(pageList, blockedList, bases)
+}
+
 // Purana home strip ab use nahi hota (widgets seedha home pages pe rakhe jaate hain)
 @Composable
 fun HomeWidgets(
