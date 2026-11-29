@@ -234,6 +234,3 @@ fun FocusDialog(onDismiss: () -> Unit) {
         }
     }
 }
-
-    }
-}
