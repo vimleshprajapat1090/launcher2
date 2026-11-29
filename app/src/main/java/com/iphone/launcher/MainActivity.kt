@@ -1136,7 +1136,8 @@ fun LauncherScreen(
                                     widgets = l
                                     saveList("widgets", l)
                                 },
-                                pageCount = pages.size
+                                pageCount = pages.size,
+                                gridCols = cols
                             )
                         }
                     }
@@ -1319,7 +1320,7 @@ fun LauncherScreen(
                 val wallEntries = buildList<MenuEntry> {
                     add(MenuEntry("Photo se wallpaper lagao") { picker.launch("image/*") })
                     PRESET_NAMES.forEachIndexed { i, name ->
-                        add(MenuEntry("iPhone style: " + name) { applyPreset(i) })
+                        add(MenuEntry("Wallpaper: " + name) { applyPreset(i) })
                     }
                     if (wallpaper != null) {
                         add(MenuEntry("Wallpaper hatao") {

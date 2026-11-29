@@ -8,6 +8,9 @@ import android.app.usage.UsageStatsManager
 import android.widget.Toast
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -53,6 +56,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.produceState
@@ -122,7 +126,74 @@ object WidgetStore {
     val places = mutableStateMapOf<String, WPlace>()
     val selected = mutableStateOf<String?>(null)
     var homeH = 0f
+    // Today page par widget kheenchte waqt: +1 = neeche scroll, -1 = upar scroll, 0 = nahi
+    val edge = mutableStateOf(0f)
+    var edgeStamp = 0L
     private var loaded = false
+
+    // Home page par widget ko icon ke khanon (grid) me bithao: position aur size dono khano ke hisaab se
+    fun snapToGrid(
+        ctx: Context, id: String, enabled: List<String>, pageCount: Int,
+        availW: Float, availH: Float, cols: Int
+    ) {
+        val me = places[id] ?: return
+        if (me.page < 1 || cols <= 0) return
+        val gx = 12f
+        val gy = 8f
+        val cellH = 100f
+        val cellW = ((availW - 24f) / cols).coerceAtLeast(40f)
+        val rowsMax = ((availH - gy) / cellH).toInt().coerceAtLeast(1)
+        val nC = Math.round(me.w / cellW).coerceIn(minOf(2, cols), cols)
+        val nR = Math.round(me.h / cellH).coerceIn(1, rowsMax)
+        val c0 = Math.round((me.x - gx) / cellW).coerceIn(0, cols - nC)
+        val r0 = Math.round((me.y - gy) / cellH).coerceIn(0, maxOf(0, rowsMax - nR))
+
+        val others = ArrayList<String>()
+        for (o in enabled) {
+            if (o == id) continue
+            val p = places[o] ?: continue
+            if (minOf(p.page, pageCount) == minOf(me.page, pageCount)) others.add(o)
+        }
+        val occ = blockedCellsFor(me.page, others, cols, rowsMax, cellW)
+
+        var bestC = c0
+        var bestR = r0
+        var clash = false
+        for (rr in r0 until r0 + nR) {
+            for (cc in c0 until c0 + nC) {
+                if (occ.contains(rr * cols + cc)) clash = true
+            }
+        }
+        if (clash) {
+            var bestD = Int.MAX_VALUE
+            for (r in 0..maxOf(0, rowsMax - nR)) {
+                for (c in 0..(cols - nC)) {
+                    var ok = true
+                    for (rr in r until r + nR) {
+                        for (cc in c until c + nC) {
+                            if (occ.contains(rr * cols + cc)) ok = false
+                        }
+                    }
+                    if (ok) {
+                        val d = abs(c - c0) + abs(r - r0)
+                        if (d < bestD) {
+                            bestD = d
+                            bestC = c
+                            bestR = r
+                        }
+                    }
+                }
+            }
+        }
+        places[id] = WPlace(
+            me.page,
+            gx + bestC * cellW + 4f,
+            gy + bestR * cellH + 4f,
+            nC * cellW - 8f,
+            nR * cellH - 8f
+        )
+        save(ctx)
+    }
 
     fun ensureLoaded(ctx: Context) {
         if (loaded) return
@@ -345,7 +416,10 @@ fun WidgetLayer(
     onNotes: (String) -> Unit,
     onWeatherClick: () -> Unit,
     onRemove: (String) -> Unit,
-    pageCount: Int
+    pageCount: Int,
+    gridCols: Int = 0,
+    scrollDp: () -> Float = { 0f },
+    viewH: Float = 0f
 ) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -360,6 +434,18 @@ fun WidgetLayer(
         val shown = lay.shown
         val env = rememberUpdatedState(LayerEnv(enabled, lay.defaults, availW, availH, pageCount, page))
         val settleH = if (page == 0) 100000f else availH
+
+        // Kuch chuna ho to khaali jagah par tap karne se wo chunav hat jata hai
+        if (WidgetStore.selected.value != null) {
+            Box(
+                Modifier.fillMaxSize().pointerInput(Unit) {
+                    detectTapGestures {
+                        WidgetStore.selected.value = null
+                        WidgetStore.edge.value = 0f
+                    }
+                }
+            )
+        }
 
         shown.forEach { entry ->
             val id = entry.first
@@ -377,6 +463,13 @@ fun WidgetLayer(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 }
                 val selectRef = rememberUpdatedState(select)
+                val finishResize: () -> Unit = {
+                    val e = env.value
+                    if (e.page >= 1 && gridCols > 0) {
+                        WidgetStore.snapToGrid(ctx, id, e.enabled, e.pageCount, e.availW, e.availH, gridCols)
+                    }
+                    WidgetStore.save(ctx)
+                }
                 Box(
                     Modifier.offset(x = place.x.dp, y = place.y.dp)
                         .size(width = place.w.dp, height = place.h.dp)
@@ -393,13 +486,28 @@ fun WidgetLayer(
                                         val nx = (p.x + d.x / density).coerceIn(0f, maxOf(0f, e.availW - p.w))
                                         val ny = (p.y + d.y / density).coerceIn(0f, maxOf(0f, e.availH - p.h))
                                         WidgetStore.places[id] = WPlace(p.page, nx, ny, p.w, p.h)
+                                        if (e.page == 0 && viewH > 0f) {
+                                            val sd = scrollDp()
+                                            val bot = ny + p.h - sd
+                                            val top = ny - sd
+                                            WidgetStore.edge.value =
+                                                if (bot > viewH - 70f) 1f else if (top < 70f && sd > 1f) -1f else 0f
+                                            WidgetStore.edgeStamp = System.currentTimeMillis()
+                                        }
                                     },
                                     onEnd = {
                                         val e = env.value
-                                        WidgetStore.settle(
-                                            ctx, id, e.enabled, e.pageCount, e.availW,
-                                            if (e.page == 0) 100000f else e.availH
-                                        )
+                                        WidgetStore.edge.value = 0f
+                                        if (e.page >= 1 && gridCols > 0) {
+                                            WidgetStore.snapToGrid(
+                                                ctx, id, e.enabled, e.pageCount, e.availW, e.availH, gridCols
+                                            )
+                                        } else {
+                                            WidgetStore.settle(
+                                                ctx, id, e.enabled, e.pageCount, e.availW,
+                                                if (e.page == 0) 100000f else e.availH
+                                            )
+                                        }
                                         WidgetStore.save(ctx)
                                     }
                                 )
@@ -434,8 +542,8 @@ fun WidgetLayer(
                                 .size(44.dp)
                                 .pointerInput(id) {
                                     detectDragGestures(
-                                        onDragEnd = { WidgetStore.save(ctx) },
-                                        onDragCancel = { WidgetStore.save(ctx) }
+                                        onDragEnd = { finishResize() },
+                                        onDragCancel = { finishResize() }
                                     ) { change, drag ->
                                         change.consume()
                                         val e = env.value
@@ -495,6 +603,9 @@ fun WidgetLayer(
                     }
                     WidgetStore.places[selId] = landing
                     WidgetStore.settle(ctx, selId, enabled, pageCount, availW, if (np == 0) 100000f else maxOf(hh0(), 600f))
+                    if (np >= 1 && gridCols > 0) {
+                        WidgetStore.snapToGrid(ctx, selId, enabled, pageCount, availW, maxOf(hh0(), 600f), gridCols)
+                    }
                     WidgetStore.save(ctx)
                     Toast.makeText(
                         ctx,
@@ -556,6 +667,30 @@ fun TodayPage(
     remember { WidgetStore.ensureLoaded(ctx) }
     val data = rememberWidgetData()
     val scroll = rememberScrollState()
+    val dens = LocalDensity.current.density
+    // Widget ko upar/neeche kinare le jao to page apne aap scroll hota hai
+    LaunchedEffect(Unit) {
+        while (true) {
+            val e = WidgetStore.edge.value
+            if (e != 0f) {
+                if (WidgetStore.selected.value == null ||
+                    System.currentTimeMillis() - WidgetStore.edgeStamp > 1200L
+                ) {
+                    WidgetStore.edge.value = 0f
+                } else {
+                    val used = scroll.scrollBy(e * 22f)
+                    val sel = WidgetStore.selected.value
+                    if (sel != null && used != 0f) {
+                        val p = WidgetStore.places[sel]
+                        if (p != null && p.page == 0) {
+                            WidgetStore.places[sel] = WPlace(p.page, p.x, maxOf(0f, p.y + used / dens), p.w, p.h)
+                        }
+                    }
+                }
+            }
+            delay(16)
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val viewH = maxHeight.value
         val lay = layoutFor(0, selected, maxWidth.value, pageCount)
@@ -600,7 +735,9 @@ fun TodayPage(
                     onNotes = onNotes,
                     onWeatherClick = onWeatherClick,
                     onRemove = onRemove,
-                    pageCount = pageCount
+                    pageCount = pageCount,
+                    scrollDp = { scroll.value / dens },
+                    viewH = viewH
                 )
             }
         }
