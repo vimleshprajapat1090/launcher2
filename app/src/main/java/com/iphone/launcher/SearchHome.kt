@@ -406,6 +406,11 @@ fun SearchOverlay(apps: List<AppItem>, cols: Int, onClose: () -> Unit, onLaunch:
             Spacer(Modifier.height(14.dp))
 
             LazyVerticalGrid(columns = GridCells.Fixed(cols), modifier = Modifier.fillMaxSize()) {
+                if (q.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        SpotlightExtras(query.trim())
+                    }
+                }
                 if (q.isNotEmpty() && results.isNotEmpty()) {
                     val top = results.first()
                     item(span = { GridItemSpan(maxLineSpan) }) {

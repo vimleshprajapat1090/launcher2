@@ -251,6 +251,7 @@ fun ControlCenter(media: MediaWatcher, onClose: () -> Unit) {
     var airOn by remember { mutableStateOf(readGlobal(context, Settings.Global.AIRPLANE_MODE_ON)) }
     var dataOn by remember { mutableStateOf(readGlobal(context, "mobile_data")) }
     var dndOn by remember { mutableStateOf(readDnd(context)) }
+    var showFocus by remember { mutableStateOf(false) }
     var lastTouch by remember { mutableStateOf(0L) }
     val info = media.info
     val sourceName = remember(info?.pkg) { appLabel(context, info?.pkg) }
@@ -431,6 +432,20 @@ fun ControlCenter(media: MediaWatcher, onClose: () -> Unit) {
                         }
                     }
                 }
+            }
+            CCCard(Modifier.fillMaxWidth().height(64.dp)) {
+                Row(
+                    Modifier.fillMaxSize().clickable { showFocus = true }.padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Focus", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(
+                        focusLabel(),
+                        color = if (FocusStore.mode.value != "none") Color(0xFF0A84FF) else Color(0xFFB0B0B5),
+                        fontSize = 13.sp
+                    )
+                }
+                if (showFocus) FocusDialog(onDismiss = { showFocus = false })
             }
             CCCard(Modifier.fillMaxWidth().height(90.dp)) {
                 Column(

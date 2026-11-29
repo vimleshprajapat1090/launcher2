@@ -78,7 +78,7 @@ fun IconShine(modifier: Modifier) {
 fun IconImage(app: AppItem, modifier: Modifier) {
     val kind = remember(app.pkg) { iosKind(app.pkg) }
 
-    Box(modifier.clip(IconShape)) {
+    Box(modifier.clip(IconShape).themedIcon()) {
         if (kind == 20) {
             CalendarIcon(Modifier.fillMaxSize())
         } else if (kind != 0) {

@@ -213,10 +213,14 @@ fun DynamicIsland(
     val info = if (media.dismissed) null else media.info
     var expanded by remember { mutableStateOf(false) }
     val dragSum = remember { floatArrayOf(0f) }
+    val recStart = IslandState.recording
+    val nav = IslandState.nav
     val mode = when {
         call != null -> 2
         toast != null -> 3
+        recStart > 0L -> 5
         timer != null -> 4
+        nav != null -> 6
         info != null -> 1
         else -> 0
     }
@@ -233,6 +237,8 @@ fun DynamicIsland(
         2 -> 320.dp
         3 -> 320.dp
         4 -> 200.dp
+        5 -> 168.dp
+        6 -> 230.dp
         1 -> if (expanded) 320.dp else 200.dp
         else -> 112.dp
     }
@@ -240,6 +246,8 @@ fun DynamicIsland(
         2 -> 128.dp
         3 -> 88.dp
         4 -> 36.dp
+        5 -> 34.dp
+        6 -> 36.dp
         1 -> if (expanded) 124.dp else 36.dp
         else -> 32.dp
     }
@@ -282,6 +290,11 @@ fun DynamicIsland(
                     } catch (e: Exception) {
                     }
                     IslandState.toast = null
+                } else if (mode == 6 && nav != null) {
+                    try {
+                        nav.intent?.send()
+                    } catch (e: Exception) {
+                    }
                 } else if (mode == 4 && timer != null) {
                     try {
                         timer.intent?.send()
@@ -297,8 +310,12 @@ fun DynamicIsland(
             CallContent(call)
         } else if (mode == 3 && toast != null) {
             ToastContent(toast)
+        } else if (mode == 5) {
+            RecordingContent(recStart)
         } else if (mode == 4 && timer != null) {
             TimerContent(timer)
+        } else if (mode == 6 && nav != null) {
+            NavContent(nav)
         }
     }
 }

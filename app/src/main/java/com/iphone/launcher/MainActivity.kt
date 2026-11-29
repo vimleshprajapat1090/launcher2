@@ -451,6 +451,11 @@ fun LauncherScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("launcher", Context.MODE_PRIVATE) }
+    remember {
+        FocusStore.ensureLoaded(context)
+        ThemedIcons.load(prefs)
+        0
+    }
     val apps by produceState(initialValue = emptyList<AppItem>(), context) {
         value = withContext(Dispatchers.Default) { loadApps(context) }
     }
@@ -483,6 +488,8 @@ fun LauncherScreen(
     var weatherCity by remember { mutableStateOf(prefs.getString("city", "")!!) }
     var searching by remember { mutableStateOf(false) }
     var showControl by remember { mutableStateOf(false) }
+    var showNotifCenter by remember { mutableStateOf(false) }
+    var showFocus by remember { mutableStateOf(false) }
     var showHomeMenu by remember { mutableStateOf(false) }
     var showCityDialog by remember { mutableStateOf(false) }
     var showWidgetPicker by remember { mutableStateOf(false) }
@@ -1218,7 +1225,9 @@ fun LauncherScreen(
                     .height(46.dp)
                     .pointerInput(Unit) {
                         detectVerticalDragGestures { _, dragAmount ->
-                            if (dragAmount > 6f) expandNotifications(context)
+                            if (dragAmount > 6f) {
+                                if (hasAccess) showNotifCenter = true else expandNotifications(context)
+                            }
                         }
                     }
             )
@@ -1284,6 +1293,8 @@ fun LauncherScreen(
                         showLabels = v
                         prefs.edit().putBoolean("labels", v).apply()
                     },
+                    MenuEntry("Icon theme: " + ThemedIcons.modeName(), true) { ThemedIcons.cycleMode(prefs) },
+                    MenuEntry("Icon tint rang badlo", true) { ThemedIcons.cycleTint(prefs) },
                     MenuEntry("Page effect: " + (if (pageEffect == 1) "3D" else "Normal"), true) {
                         val n = if (pageEffect == 1) 0 else 1
                         pageEffect = n
@@ -1411,6 +1422,13 @@ fun LauncherScreen(
                             Toast.makeText(context, "Double-tap lock pehle se chalu hai", Toast.LENGTH_SHORT).show()
                         } else {
                             requestLockAdmin(context)
+                        }
+                    },
+                    MenuEntry("Focus mode: " + focusLabel()) { showFocus = true },
+                    MenuEntry("Last crash log dekho") {
+                        try {
+                            context.startActivity(Intent(context, CrashActivity::class.java))
+                        } catch (e: Exception) {
                         }
                     },
                     MenuEntry("Default launcher banao") {
@@ -1553,6 +1571,14 @@ fun LauncherScreen(
 
             if (showControl) {
                 ControlCenter(media = media, onClose = { showControl = false })
+            }
+
+            if (showNotifCenter) {
+                NotificationCenterOverlay(onClose = { showNotifCenter = false })
+            }
+
+            if (showFocus) {
+                FocusDialog(onDismiss = { showFocus = false })
             }
 
             pendingWall?.let { bmp ->

@@ -14,7 +14,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.positionChange
 import kotlin.math.abs
 import android.content.Context
@@ -95,7 +97,8 @@ val WIDGET_CATALOG = listOf(
     "music" to "Music",
     "week" to "Week (hafta ek nazar me)",
     "memory" to "RAM (memory)",
-    "screentime" to "Screen time (aaj ka)"
+    "screentime" to "Screen time (aaj ka)",
+    "stack" to "Smart Stack (swipe karke badlo)"
 )
 
 // ---------------------------------------------------------------
@@ -261,7 +264,11 @@ private class LayerEnv(
     val page: Int
 )
 
-// Widget par: long-press karke seedha pakde-pakde kheencho, ya pehle se chuna ho to seedha kheencho
+// Widget par: long-press karke seedha pakde-pakde kheencho, ya pehle se chuna ho to seedha kheencho.
+// FIX: pehle change.consume() ke BAAD positionChange() padhte the, jo consume hone par 0 deta hai,
+// isliye widget har baar sirf thoda sa (touch slop jitna) khiskta tha. Ab movement consume se
+// PEHLE padhte hain aur Initial pass me kaam karte hain, to widget ungli ke saath poora khiskta hai
+// (Smart Stack jaise andar scroll hone wale widgets par bhi).
 private suspend fun PointerInputScope.widgetMoveGestures(
     isSelected: () -> Boolean,
     onSelect: () -> Unit,
@@ -269,14 +276,14 @@ private suspend fun PointerInputScope.widgetMoveGestures(
     onEnd: () -> Unit
 ) {
     awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         val slop = viewConfiguration.touchSlop
         var started = false
         if (!isSelected()) {
             val gone = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                 var done = false
                 while (!done) {
-                    val event = awaitPointerEvent()
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
                     val c = event.changes.firstOrNull { it.id == down.id }
                     if (c == null || !c.pressed || (c.position - down.position).getDistance() > slop) {
                         done = true
@@ -290,7 +297,7 @@ private suspend fun PointerInputScope.widgetMoveGestures(
         }
         var total = Offset.Zero
         while (true) {
-            val event = awaitPointerEvent()
+            val event = awaitPointerEvent(PointerEventPass.Initial)
             val change = event.changes.firstOrNull { it.id == down.id } ?: break
             if (!change.pressed) {
                 if (started) {
@@ -299,11 +306,12 @@ private suspend fun PointerInputScope.widgetMoveGestures(
                 }
                 break
             }
+            val delta = change.positionChangeIgnoreConsumed()
             if (started) {
                 change.consume()
-                onMove(change.positionChange())
+                onMove(delta)
             } else {
-                total += change.positionChange()
+                total += delta
                 if (total.getDistance() > slop) {
                     started = true
                     change.consume()
@@ -787,6 +795,7 @@ fun WidgetBody(
                 BarMeter(pct / 100f, if (pct <= 20) Color(0xFFFF453A) else Color(0xFF30D158))
             }
         }
+        "stack" -> SmartStackBody(data, weather, battery, media, notes, onNotes, onWeatherClick)
         "storage" -> StorageBody()
         "week" -> WeekBody()
         "memory" -> MemoryBody()

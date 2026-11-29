@@ -5,6 +5,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
@@ -41,8 +44,17 @@ class ToastInfo(
     val icon: ImageBitmap?
 )
 
+class NavInfo(
+    val title: String,
+    val text: String,
+    val intent: PendingIntent?,
+    val icon: ImageBitmap?
+)
+
 object IslandState {
     var call by mutableStateOf<CallInfo?>(null)
+    var recording by mutableStateOf(0L)
+    var nav by mutableStateOf<NavInfo?>(null)
     var badges by mutableStateOf<Map<String, Int>>(emptyMap())
     var toast by mutableStateOf<ToastInfo?>(null)
     var timer by mutableStateOf<TimerInfo?>(null)
@@ -147,6 +159,8 @@ class NotificationListener : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         IslandState.service = this
+        FocusStore.ensureLoaded(this)
+        registerAudio()
         try {
             launcherPrefs.registerOnSharedPreferenceChangeListener(prefListener)
         } catch (e: Exception) {
@@ -172,6 +186,7 @@ class NotificationListener : NotificationListenerService() {
         } catch (e: Exception) {
         }
         overlay = null
+        unregisterAudio()
         IslandState.service = null
         super.onDestroy()
     }
@@ -216,6 +231,9 @@ class NotificationListener : NotificationListenerService() {
             IslandState.badges = emptyMap()
             IslandState.toast = null
             IslandState.timer = null
+            IslandState.recording = 0L
+            IslandState.nav = null
+            NotifStore.items.clear()
         }
     }
 
@@ -225,6 +243,7 @@ class NotificationListener : NotificationListenerService() {
             val n = sbn.notification
             if (sbn.packageName == packageName) return
             if (sbn.isOngoing) return
+            if (!FocusStore.allows(sbn.packageName)) return
             if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
             val cat = n.category
             if (cat == Notification.CATEGORY_CALL ||
@@ -317,17 +336,169 @@ class NotificationListener : NotificationListenerService() {
         try {
             activeNotifications?.forEach { sbn ->
                 val isSummary = (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
-                if (!sbn.isOngoing && !isSummary) {
+                if (!sbn.isOngoing && !isSummary && FocusStore.allows(sbn.packageName)) {
                     counts[sbn.packageName] = (counts[sbn.packageName] ?: 0) + 1
                 }
             }
         } catch (e: Exception) {
         }
 
+        val recStart: Long = try {
+            activeNotifications?.firstOrNull { isScreenRecord(it) }?.let {
+                if (it.notification.`when` > 0L) it.notification.`when` else it.postTime
+            } ?: 0L
+        } catch (e: Exception) {
+            0L
+        }
+
+        val navInfo: NavInfo? = try {
+            activeNotifications?.firstOrNull { isNavigation(it) }?.let { sbn ->
+                val nn = sbn.notification
+                val ic: ImageBitmap? = try {
+                    packageManager.getApplicationIcon(sbn.packageName).toBitmap(48, 48).asImageBitmap()
+                } catch (e: Exception) {
+                    null
+                }
+                NavInfo(
+                    title = nn.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "Navigation",
+                    text = nn.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "",
+                    intent = nn.contentIntent,
+                    icon = ic
+                )
+            }
+        } catch (e: Exception) {
+            null
+        }
+
+        val list = buildNotifList()
+
         handler.post {
             IslandState.call = info
             IslandState.badges = counts
             IslandState.timer = timerInfo
+            IslandState.recording = recStart
+            IslandState.nav = navInfo
+            NotifStore.items.clear()
+            NotifStore.items.addAll(list)
         }
+    }
+
+    // Focus mode badalne par list dobara banao
+    fun refresh() {
+        update()
+    }
+
+    private fun isScreenRecord(sbn: StatusBarNotification): Boolean {
+        return try {
+            val n = sbn.notification
+            if (!sbn.isOngoing) return false
+            val p = sbn.packageName.lowercase()
+            val ch = (n.channelId ?: "").lowercase()
+            val t = (n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "").lowercase()
+            val byApp = p.contains("screenrecord")
+            val bySystem = p.contains("systemui") &&
+                (ch.contains("record") || t.contains("screen record") || t.contains("recording screen"))
+            byApp || bySystem
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun isNavigation(sbn: StatusBarNotification): Boolean {
+        return try {
+            sbn.isOngoing &&
+                (sbn.notification.category == "navigation" || sbn.packageName == "com.google.android.apps.maps")
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun iconFor(pkg: String): ImageBitmap? {
+        if (NotifStore.iconCache.containsKey(pkg)) return NotifStore.iconCache[pkg]
+        val b: ImageBitmap? = try {
+            packageManager.getApplicationIcon(pkg).toBitmap(64, 64).asImageBitmap()
+        } catch (e: Exception) {
+            null
+        }
+        NotifStore.iconCache[pkg] = b
+        return b
+    }
+
+    private fun buildNotifList(): List<NotifItem> {
+        val out = ArrayList<NotifItem>()
+        try {
+            val all = activeNotifications ?: return out
+            for (sbn in all) {
+                val n = sbn.notification
+                if (sbn.packageName == packageName) continue
+                if (sbn.isOngoing || (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) continue
+                if (!FocusStore.allows(sbn.packageName)) continue
+                val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+                val text = (n.extras.getCharSequence(Notification.EXTRA_TEXT)
+                    ?: n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString() ?: ""
+                if (title.isBlank() && text.isBlank()) continue
+                out.add(
+                    NotifItem(
+                        sbn.key, sbn.packageName, appLabel(this, sbn.packageName),
+                        title, text, sbn.postTime, n.contentIntent, iconFor(sbn.packageName)
+                    )
+                )
+            }
+        } catch (e: Exception) {
+        }
+        out.sortByDescending { it.time }
+        return if (out.size > 100) out.subList(0, 100).toList() else out
+    }
+
+    // ----- Earbuds / headphones connect hone par island popup -----
+    private var audioReady = false
+
+    private val audioCb = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            if (!audioReady || addedDevices == null) return
+            for (d in addedDevices) {
+                if (!d.isSink) continue
+                val t = d.type
+                val bt = t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || t == 26
+                val wired = t == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t == AudioDeviceInfo.TYPE_USB_HEADSET
+                if (bt || wired) {
+                    val name = d.productName?.toString() ?: ""
+                    showDeviceToast(if (bt) "Earbuds connected" else "Headphones connected", name)
+                    break
+                }
+            }
+        }
+    }
+
+    private fun registerAudio() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.registerAudioDeviceCallback(audioCb, handler)
+            handler.postDelayed({ audioReady = true }, 2500L)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun unregisterAudio() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.unregisterAudioDeviceCallback(audioCb)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun showDeviceToast(title: String, text: String) {
+        val icon: ImageBitmap? = try {
+            headphoneIcon(0xFF0A84FF.toInt())
+        } catch (e: Exception) {
+            null
+        }
+        val info = ToastInfo("audio" + System.currentTimeMillis(), packageName, title, text, null, icon)
+        handler.post { IslandState.toast = info }
+        handler.postDelayed({
+            if (IslandState.toast?.key == info.key) IslandState.toast = null
+        }, 4000L)
     }
 }
