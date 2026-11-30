@@ -139,6 +139,7 @@ class MainActivity : ComponentActivity() {
     private var hasAccess by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         super.onCreate(savedInstanceState)
         AppFont = loadAppFont()
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -458,6 +459,15 @@ fun LauncherScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val lifeOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifeOwner) {
+        val ob = androidx.lifecycle.LifecycleEventObserver { _, ev ->
+            if (ev == androidx.lifecycle.Lifecycle.Event.ON_RESUME) focusManager.clearFocus(true)
+        }
+        lifeOwner.lifecycle.addObserver(ob)
+        onDispose { lifeOwner.lifecycle.removeObserver(ob) }
+    }
     val prefs = remember { context.getSharedPreferences("launcher", Context.MODE_PRIVATE) }
     remember {
         FocusStore.ensureLoaded(context)
