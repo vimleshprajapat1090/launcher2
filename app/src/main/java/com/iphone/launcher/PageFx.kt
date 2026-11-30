@@ -8,15 +8,14 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.abs
 
-// Page swipe effects. Sab sirf graphicsLayer (GPU) se chalte hain, isliye halke hain:
-// koi blur / shadow / offscreen buffer nahi.
-// 0 Normal, 1 Cube, 2 Depth (zoom + fade), 3 Coverflow (tilt)
+// Har page ko apna GPU layer milta hai: swipe me icons dobara draw nahi hote, layer bas khiskti hai.
+// 0 Normal, 1 Cube, 2 Depth, 3 Coverflow  (sab halke: koi blur / shadow nahi)
 val PageFxNames = listOf("Normal (sabse smooth)", "Cube", "Depth", "Coverflow")
 
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.pageFx(mode: Int, state: PagerState, page: Int): Modifier {
-    if (mode <= 0) return this
     return this.graphicsLayer {
+        if (mode <= 0) return@graphicsLayer
         val c = ((state.currentPage - page) + state.currentPageOffsetFraction).coerceIn(-1f, 1f)
         val a = abs(c)
         when (mode) {
@@ -42,6 +41,5 @@ fun Modifier.pageFx(mode: Int, state: PagerState, page: Int): Modifier {
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
         }
-    
-}
+    }
 }

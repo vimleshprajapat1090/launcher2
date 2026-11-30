@@ -161,6 +161,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         IslandState.launcherVisible = true
+        window.decorView.post {
+            try {
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                    .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+            } catch (e: Exception) {
+            }
+        }
         hasAccess = NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
         if (hasAccess) {
             media.start()
@@ -485,7 +492,8 @@ fun LauncherScreen(
     var homeWidgets by remember { mutableStateOf(prefs.getBoolean("homewidgets", false)) }
     var showLabels by remember { mutableStateOf(prefs.getBoolean("labels", true)) }
     var iconStep by remember { mutableStateOf(prefs.getInt("iconstep", 1)) }
-    var pageEffect by remember { mutableStateOf(prefs.getInt("pageeffect", 0)) }
+    var pageEffect by remember { mutableStateOf(prefs.getInt("pageeffect", 0).coerceIn(0, 3)) }
+    var liteGlass by remember { mutableStateOf(prefs.getBoolean("liteglass", false)) }
     var locked by remember { mutableStateOf(readList("locked")) }
     var pendingLaunch by remember { mutableStateOf<AppItem?>(null) }
     var folders by remember { mutableStateOf(parseFolders(prefs.getString("folders", "")!!)) }
@@ -962,7 +970,7 @@ fun LauncherScreen(
             if (!editing) ctrl.bounds.clear()
         }
 
-        CompositionLocalProvider(LocalFrost provides FrostInfo(wallpaper?.blurred, screenW, screenH)) {
+        CompositionLocalProvider(LocalFrost provides FrostInfo(if (liteGlass) null else wallpaper?.blurred, screenW, screenH)) {
           Box(
             Modifier.fillMaxSize().pointerInput(editing) {
                 if (editing) {
@@ -1020,20 +1028,12 @@ fun LauncherScreen(
                         if (gestureTwoFingerHide) detectTwoFingerSwipeUp { openHiddenRef.value() }
                     }
             ) {
-                HorizontalPager(state = pagerState, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
-                    Box(
-                        if (pageEffect == 1) {
-                            Modifier.fillMaxSize().graphicsLayer {
-                                val off = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                                val c = off.coerceIn(-1f, 1f)
-                                transformOrigin = TransformOrigin(if (c > 0f) 1f else 0f, 0.5f)
-                                rotationY = c * 60f
-                                cameraDistance = 14f * density
-                            }
-                        } else {
-                            Modifier.fillMaxSize()
-                        }
-                    ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    beyondBoundsPageCount = 1
+                ) { page ->
+                    Box(Modifier.fillMaxSize().pageFx(pageEffect, pagerState, page)) {
                         if (page == 0) {
                             TodayPage(
                                 selected = widgets,
@@ -1319,10 +1319,15 @@ fun LauncherScreen(
                     },
                     MenuEntry("Icon theme: " + ThemedIcons.modeName(), true) { ThemedIcons.cycleMode(prefs) },
                     MenuEntry("Icon tint rang badlo", true) { ThemedIcons.cycleTint(prefs) },
-                    MenuEntry("Page effect: " + (if (pageEffect == 1) "3D" else "Normal"), true) {
-                        val n = if (pageEffect == 1) 0 else 1
+                    MenuEntry("Page effect: " + PageFxNames[pageEffect.coerceIn(0, 3)], true) {
+                        val n = (pageEffect + 1) % PageFxNames.size
                         pageEffect = n
                         prefs.edit().putInt("pageeffect", n).apply()
+                    },
+                    MenuEntry("Glass: " + (if (liteGlass) "Halka (tez)" else "Full blur"), true) {
+                        val v = !liteGlass
+                        liteGlass = v
+                        prefs.edit().putBoolean("liteglass", v).apply()
                     },
                     MenuEntry("Layout reset (icons ki jagah wapas)") {
                         order = emptyList()

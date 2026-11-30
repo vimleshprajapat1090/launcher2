@@ -58,6 +58,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -940,19 +944,48 @@ fun WidgetBody(
         "notes" -> {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Text("NOTES", color = Color(0xFFFFD60A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                BasicTextField(
-                    value = notes,
-                    onValueChange = onNotes,
-                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                    cursorBrush = SolidColor(Color.White),
-                    modifier = Modifier.fillMaxSize().padding(top = 8.dp),
-                    decorationBox = { inner ->
-                        if (notes.isEmpty()) {
-                            Text("Yahan kuch bhi likho...", color = Color(0xFF8E8E93), fontSize = 15.sp)
+                // Text box tabhi focus leta hai jab user khud tap kare (warna Back aate hi keyboard khul jata tha)
+                var typing by remember { mutableStateOf(false) }
+                var gotFocus by remember { mutableStateOf(false) }
+                val noteFocus = remember { FocusRequester() }
+                if (typing) {
+                    LaunchedEffect(Unit) { noteFocus.requestFocus() }
+                    BasicTextField(
+                        value = notes,
+                        onValueChange = onNotes,
+                        textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                        cursorBrush = SolidColor(Color.White),
+                        modifier = Modifier.fillMaxSize().padding(top = 8.dp)
+                            .focusRequester(noteFocus)
+                            .onFocusChanged {
+                                if (it.isFocused) {
+                                    gotFocus = true
+                                } else if (gotFocus) {
+                                    gotFocus = false
+                                    typing = false
+                                }
+                            },
+                        decorationBox = { inner ->
+                            if (notes.isEmpty()) {
+                                Text("Yahan kuch bhi likho...", color = Color(0xFF8E8E93), fontSize = 15.sp)
+                            }
+                            inner()
                         }
-                        inner()
+                    )
+                } else {
+                    Box(
+                        Modifier.fillMaxSize().padding(top = 8.dp).clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null
+                        ) { typing = true }
+                    ) {
+                        Text(
+                            if (notes.isEmpty()) "Yahan kuch bhi likho..." else notes,
+                            color = if (notes.isEmpty()) Color(0xFF8E8E93) else Color.White,
+                            fontSize = 15.sp
+                        )
                     }
-                )
+                }
             }
         }
         else -> {
