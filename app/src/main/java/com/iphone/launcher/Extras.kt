@@ -300,8 +300,8 @@ fun Modifier.glassOld(shape: Shape, tint: Color = Color(0x40000000), fallback: C
         )
 
 val PRESET_NAMES = listOf(
-    "Silk", "Mountains", "Night Sky", "Hex Grid", "Contour", "Stripes",
-    "Orbs", "Ripples", "Carbon", "Dots", "Marble", "Ember", "Black"
+    "Silk", "Mountains", "Midnight Aurora", "Neon Night", "Dark Ocean", "Moonlit",
+    "Orbs", "Deep Space", "Dark Mesh", "Obsidian", "Marble", "Ember", "Black"
 )
 
 private fun argb(v: Long): Int = v.toInt()
@@ -406,28 +406,6 @@ private fun wpMountains(c: Canvas, w: Float, h: Float) {
     }
 }
 
-// 3. Night Sky: taare aur halka chaand
-private fun wpNightSky(c: Canvas, w: Float, h: Float) {
-    val u = wpUnit(w)
-    wpGradient(c, w, h, argb(0xFF030305), argb(0xFF0E1116))
-    wpGlow(c, w * 0.75f, h * 0.15f, w * 0.5f, argb(0x26FFFFFF))
-    val rnd = kotlin.random.Random(42)
-    val count = (w * h / 9000f).toInt()
-    for (k in 0 until count) {
-        val x = rnd.nextFloat() * w
-        val y = rnd.nextFloat() * h
-        val r = (0.6f + rnd.nextFloat() * 1.6f) * u
-        val a = 0x30 + rnd.nextInt(0x90)
-        c.drawCircle(x, y, r, wpFill((a shl 24) or 0x00FFFFFF))
-    }
-    for (k in 0 until 12) {
-        val x = rnd.nextFloat() * w
-        val y = rnd.nextFloat() * h * 0.7f
-        wpGlow(c, x, y, 10f * u, argb(0x55FFFFFF))
-    }
-    c.drawCircle(w * 0.75f, h * 0.15f, 22f * u, wpFill(argb(0xDDEDEDF2)))
-}
-
 private fun wpHex(cx: Float, cy: Float, s: Float): android.graphics.Path {
     val p = android.graphics.Path()
     for (k in 0 until 6) {
@@ -440,145 +418,12 @@ private fun wpHex(cx: Float, cy: Float, s: Float): android.graphics.Path {
     return p
 }
 
-// 4. Hex Grid: shatkon jaal
-private fun wpHexGrid(c: Canvas, w: Float, h: Float) {
-    val u = wpUnit(w)
-    wpGradient(c, w, h, argb(0xFF08090B), argb(0xFF15171B))
-    val s = 78f * u
-    val dx = 1.7320508f * s
-    val dy = 1.5f * s
-    val fx = w * 0.5f
-    val fy = h * 0.35f
-    val maxD = maxOf(w, h) * 0.8f
-    var row = 0
-    while (row * dy < h + s) {
-        var col = 0
-        while (col * dx < w + dx) {
-            val cx = col * dx + (if (row % 2 == 1) dx / 2f else 0f)
-            val cy = row * dy
-            val d = kotlin.math.sqrt((cx - fx) * (cx - fx) + (cy - fy) * (cy - fy))
-            val a = (0x46 * (1f - d / maxD)).toInt().coerceIn(0x0A, 0x46)
-            c.drawPath(wpHex(cx, cy, s * 0.94f), wpStroke((a shl 24) or 0x00FFFFFF, 1.6f * u))
-            col++
-        }
-        row++
-    }
-    wpGlow(c, fx, fy, w * 0.7f, argb(0x1EFFFFFF))
-}
-
-// 5. Contour: nakshe jaisi lahrdaar rekhayen
-private fun wpContour(c: Canvas, w: Float, h: Float) {
-    val u = wpUnit(w)
-    wpGradient(c, w, h, argb(0xFF07080A), argb(0xFF121418))
-    val cx = w * 0.72f
-    val cy = h * 0.3f
-    val step = maxOf(w, h) * 0.034f
-    for (k in 1..30) {
-        val r = k * step
-        val path = android.graphics.Path()
-        var a = 0f
-        var first = true
-        while (a <= 6.2832f) {
-            val rr = r + 16f * u * kotlin.math.sin(a * 3f + k * 0.45f) + 9f * u * kotlin.math.sin(a * 5f - k * 0.3f)
-            val x = cx + rr * kotlin.math.cos(a)
-            val y = cy + rr * kotlin.math.sin(a)
-            if (first) {
-                path.moveTo(x, y)
-                first = false
-            } else {
-                path.lineTo(x, y)
-            }
-            a += 0.05f
-        }
-        path.close()
-        val al = (0x34 - k).coerceIn(0x0C, 0x34)
-        c.drawPath(path, wpStroke((al shl 24) or 0x00FFFFFF, 1.6f * u))
-    }
-}
-
-// 6. Stripes: tirchhi patli patti
-private fun wpStripes(c: Canvas, w: Float, h: Float) {
-    val u = wpUnit(w)
-    wpGradient(c, w, h, argb(0xFF09090B), argb(0xFF17171B))
-    val thin = wpStroke(argb(0x12FFFFFF), 2f * u)
-    val bold = wpStroke(argb(0x26FFFFFF), 3f * u)
-    val gap = 40f * u
-    c.save()
-    c.rotate(-30f, w / 2f, h / 2f)
-    var x = -h
-    var n = 0
-    while (x < w + h) {
-        c.drawLine(x, -h, x, h * 2f, if (n % 5 == 0) bold else thin)
-        x += gap
-        n++
-    }
-    c.restore()
-    wpGlow(c, w * 0.5f, h * 0.15f, w * 0.9f, argb(0x22FFFFFF))
-}
-
 // 7. Orbs: narm roshni ke gole (chandi, ret, slate)
 private fun wpOrbs(c: Canvas, w: Float, h: Float) {
     wpGradient(c, w, h, argb(0xFF09090B), argb(0xFF131316))
     wpGlow(c, w * 0.15f, h * 0.18f, w * 0.9f, argb(0x30FFFFFF))
     wpGlow(c, w * 0.9f, h * 0.55f, w * 0.8f, argb(0x26B8A07A))
     wpGlow(c, w * 0.3f, h * 0.9f, w * 0.9f, argb(0x2A7A8896))
-}
-
-// 8. Ripples: neeche se uthti lehron ke gole
-private fun wpRipples(c: Canvas, w: Float, h: Float) {
-    val u = wpUnit(w)
-    wpGradient(c, w, h, argb(0xFF050507), argb(0xFF111116))
-    val cx = w * 0.5f
-    val cy = h * 0.85f
-    for (k in 1..32) {
-        val a = (0x3A - k * 2).coerceIn(0x06, 0x3A)
-        c.drawCircle(cx, cy, k * 62f * u, wpStroke((a shl 24) or 0x00FFFFFF, 2f * u))
-    }
-    wpGlow(c, cx, cy, w * 0.6f, argb(0x28FFFFFF))
-}
-
-// 9. Carbon: carbon fibre jaisi bunawat
-private fun wpCarbon(c: Canvas, w: Float, h: Float) {
-    val u = wpUnit(w)
-    wpGradient(c, w, h, argb(0xFF0A0A0C), argb(0xFF16161A))
-    val s = 14f * u
-    val light = wpFill(argb(0x0CFFFFFF))
-    val dark = wpFill(argb(0x40000000))
-    var j = 0
-    while (j * s < h) {
-        var i = 0
-        while (i * s < w) {
-            c.drawRect(i * s, j * s, i * s + s, j * s + s, if ((i + j) % 2 == 0) light else dark)
-            i++
-        }
-        j++
-    }
-    wpGlow(c, w * 0.5f, h * 0.2f, w * 0.9f, argb(0x22FFFFFF))
-}
-
-// 10. Dots: bindiyon ki jaali, beech me tez, kinaro pe halki
-private fun wpDots(c: Canvas, w: Float, h: Float) {
-    val u = wpUnit(w)
-    wpGradient(c, w, h, argb(0xFF08080A), argb(0xFF141417))
-    val sp = 46f * u
-    val fx = w * 0.5f
-    val fy = h * 0.4f
-    val maxD = maxOf(w, h) * 0.7f
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    var j = 0
-    while (j * sp < h + sp) {
-        var i = 0
-        while (i * sp < w + sp) {
-            val cx = i * sp + sp / 2f
-            val cy = j * sp + sp / 2f
-            val d = kotlin.math.sqrt((cx - fx) * (cx - fx) + (cy - fy) * (cy - fy))
-            val a = (0x5A * (1f - d / maxD)).toInt().coerceIn(0x10, 0x5A)
-            paint.color = (a shl 24) or 0x00FFFFFF
-            c.drawCircle(cx, cy, 2.6f * u, paint)
-            i++
-        }
-        j++
-    }
 }
 
 // 11. Marble: kaale sangmarmar ki nasen
@@ -626,6 +471,209 @@ private fun wpBlack(c: Canvas, w: Float, h: Float) {
     wpGlow(c, w * 0.5f, h * 0.15f, w * 0.8f, argb(0x14FFFFFF))
 }
 
+// ================= DARK WALLPAPERS =================
+
+private fun wpStars(c: Canvas, w: Float, h: Float, seed: Int, count: Int, maxY: Float, strong: Int) {
+    val u = wpUnit(w)
+    val rnd = kotlin.random.Random(seed)
+    for (k in 0 until count) {
+        val a = 0x22 + rnd.nextInt(strong)
+        c.drawCircle(
+            rnd.nextFloat() * w, rnd.nextFloat() * h * maxY,
+            (0.5f + rnd.nextFloat() * 1.3f) * u, wpFill((a shl 24) or 0x00FFFFFF)
+        )
+    }
+}
+
+private fun wpRidge(c: Canvas, w: Float, h: Float, base: Float, amp: Float, phase: Float, color: Int) {
+    val path = android.graphics.Path()
+    path.moveTo(0f, h)
+    path.lineTo(0f, base)
+    val step = w / 90f
+    var x = 0f
+    while (x <= w + step) {
+        val t = x / w
+        val y = base - amp * (
+            0.55f * kotlin.math.abs(kotlin.math.sin(t * 5f + phase)) +
+                0.30f * kotlin.math.sin(t * 11f + phase * 1.3f) +
+                0.15f * kotlin.math.sin(t * 23f + phase * 2f)
+            )
+        path.lineTo(x, y)
+        x += step
+    }
+    path.lineTo(w + step, h)
+    path.close()
+    c.drawPath(path, wpFill(color))
+}
+
+// 1. Midnight Aurora: gehre aasman me dheemi harri-jamuni roshni
+private fun wpMidnightAurora(c: Canvas, w: Float, h: Float) {
+    wpGradient(c, w, h, argb(0xFF02040A), argb(0xFF07101C))
+    wpStars(c, w, h, 21, 90, 0.55f, 0x60)
+    val cols = intArrayOf(argb(0x3830E8A0), argb(0x3040C8FF), argb(0x2CA060FF), argb(0x2630E8A0))
+    for (i in 0 until 4) {
+        for (k in 0 until 9) {
+            val t = k / 8f
+            val cx = w * (0.02f + 0.96f * t)
+            val cy = h * (0.30f + 0.07f * i) + h * 0.05f * kotlin.math.sin(t * 6f + i * 1.3f)
+            wpGlow(c, cx, cy, w * 0.34f, cols[i])
+        }
+    }
+    wpRidge(c, w, h, h * 0.86f, h * 0.05f, 1.2f, argb(0xFF04070C))
+    wpRidge(c, w, h, h * 0.93f, h * 0.04f, 3.1f, argb(0xFF010204))
+}
+
+// 2. Neon Night: dheema neon suraj aur magenta grid, kaala aasman
+private fun wpNeonNight(c: Canvas, w: Float, h: Float) {
+    val u = wpUnit(w)
+    val hz = h * 0.64f
+    val sky = Paint(Paint.ANTI_ALIAS_FLAG)
+    sky.shader = android.graphics.LinearGradient(
+        0f, 0f, 0f, hz,
+        intArrayOf(argb(0xFF030108), argb(0xFF14042A), argb(0xFF4A0F5C)),
+        floatArrayOf(0f, 0.7f, 1f),
+        android.graphics.Shader.TileMode.CLAMP
+    )
+    c.drawRect(0f, 0f, w, hz, sky)
+    wpStars(c, w, h, 33, 60, 0.4f, 0x50)
+    val cx = w * 0.5f
+    val cy = hz - w * 0.01f
+    val r = w * 0.21f
+    val sun = Paint(Paint.ANTI_ALIAS_FLAG)
+    sun.shader = android.graphics.LinearGradient(
+        0f, cy - r, 0f, cy + r, argb(0xFFD8336F), argb(0xFF6A1280), android.graphics.Shader.TileMode.CLAMP
+    )
+    val layer = c.saveLayer(0f, 0f, w, hz, null)
+    c.drawCircle(cx, cy, r, sun)
+    val clear = Paint(Paint.ANTI_ALIAS_FLAG)
+    clear.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
+    for (i in 0 until 6) {
+        val y = cy + r * (0.02f + i * 0.15f)
+        c.drawRect(cx - r, y, cx + r, y + r * (0.02f + i * 0.014f), clear)
+    }
+    c.restoreToCount(layer)
+    wpGlow(c, cx, hz, w * 0.8f, argb(0x33FF2E93))
+    val floor = Paint(Paint.ANTI_ALIAS_FLAG)
+    floor.shader = android.graphics.LinearGradient(
+        0f, hz, 0f, h, argb(0xFF160327), argb(0xFF04010A), android.graphics.Shader.TileMode.CLAMP
+    )
+    c.drawRect(0f, hz, w, h, floor)
+    val line = wpStroke(argb(0x88B21FCB), 1.5f * u)
+    for (i in 1..14) {
+        val t = i / 14f
+        val y = hz + (h - hz) * t * t
+        c.drawLine(0f, y, w, y, line)
+    }
+    for (i in -10..10) {
+        c.drawLine(cx + i * w * 0.012f, hz, cx + i * w * 0.17f, h, line)
+    }
+    c.drawLine(0f, hz, w, hz, wpStroke(argb(0xAAFF6AC8), 2f * u))
+}
+
+// 3. Dark Ocean: raat ka gehra samundar
+private fun wpDarkOcean(c: Canvas, w: Float, h: Float) {
+    val u = wpUnit(w)
+    wpGradient(c, w, h, argb(0xFF01060D), argb(0xFF06202F))
+    wpGlow(c, w * 0.78f, h * 0.16f, w * 0.65f, argb(0x2280D8FF))
+    wpStars(c, w, h, 14, 40, 0.3f, 0x40)
+    val fills = intArrayOf(
+        argb(0xFF08384B), argb(0xFF062E3F), argb(0xFF052434),
+        argb(0xFF031B27), argb(0xFF021019), argb(0xFF010609)
+    )
+    for (i in 0 until 6) {
+        val base = h * (0.42f + i * 0.095f)
+        val amp = h * (0.02f + 0.004f * i)
+        val path = android.graphics.Path()
+        path.moveTo(0f, h)
+        path.lineTo(0f, base)
+        val step = w / 70f
+        var x = 0f
+        while (x <= w + step) {
+            path.lineTo(x, base + amp * kotlin.math.sin((x / w) * 9f + i * 1.1f))
+            x += step
+        }
+        path.lineTo(w + step, h)
+        path.close()
+        c.drawPath(path, wpFill(fills[i]))
+        c.drawPath(path, wpStroke(argb(0x338FE3FF), 1.4f * u))
+    }
+}
+
+// 4. Moonlit: chaand ki roshni me kaali pahadiyan
+private fun wpMoonlit(c: Canvas, w: Float, h: Float) {
+    val u = wpUnit(w)
+    wpGradient(c, w, h, argb(0xFF02030A), argb(0xFF0B1426))
+    wpStars(c, w, h, 5, 110, 0.6f, 0x70)
+    val mx = w * 0.7f
+    val my = h * 0.2f
+    wpGlow(c, mx, my, w * 0.6f, argb(0x2AA8C4FF))
+    wpGlow(c, mx, my, w * 0.28f, argb(0x44D0E0FF))
+    c.drawCircle(mx, my, w * 0.09f, wpFill(argb(0xFFE8EEF7)))
+    c.drawCircle(mx - w * 0.025f, my - w * 0.012f, w * 0.018f, wpFill(argb(0x22809AB8)))
+    c.drawCircle(mx + w * 0.03f, my + w * 0.02f, w * 0.012f, wpFill(argb(0x22809AB8)))
+    c.drawCircle(mx + w * 0.005f, my - w * 0.04f, w * 0.009f, wpFill(argb(0x1A809AB8)))
+    wpGlow(c, w * 0.5f, h * 0.78f, w * 0.9f, argb(0x2A3A5A8A))
+    wpRidge(c, w, h, h * 0.70f, h * 0.07f, 0.6f, argb(0xFF0E1726))
+    wpRidge(c, w, h, h * 0.78f, h * 0.06f, 2.2f, argb(0xFF080E19))
+    wpRidge(c, w, h, h * 0.87f, h * 0.05f, 4.0f, argb(0xFF03060C))
+}
+
+// 5. Deep Space: kaale antariksh me halka nebula
+private fun wpDeepSpace(c: Canvas, w: Float, h: Float) {
+    val u = wpUnit(w)
+    wpGradient(c, w, h, argb(0xFF010103), argb(0xFF05030C))
+    wpGlow(c, w * 0.28f, h * 0.25f, w * 0.85f, argb(0x3A7A3CFF))
+    wpGlow(c, w * 0.88f, h * 0.58f, w * 0.75f, argb(0x302F6BFF))
+    wpGlow(c, w * 0.45f, h * 0.88f, w * 0.80f, argb(0x26C02890))
+    for (k in 0..10) {
+        val t = k / 10f
+        wpGlow(c, w * (0.05f + 0.9f * t), h * (0.12f + 0.78f * t), w * 0.22f, argb(0x0EFFFFFF))
+    }
+    wpStars(c, w, h, 9, 230, 1f, 0xA0)
+    val rnd = kotlin.random.Random(77)
+    for (k in 0 until 7) {
+        val x = rnd.nextFloat() * w
+        val y = rnd.nextFloat() * h
+        wpGlow(c, x, y, 16f * u, argb(0x77FFFFFF))
+        c.drawCircle(x, y, 1.6f * u, wpFill(argb(0xFFFFFFFF)))
+    }
+}
+
+// 6. Dark Mesh: kaale par naram jamuni-neela gradient
+private fun wpDarkMesh(c: Canvas, w: Float, h: Float) {
+    wpGradient(c, w, h, argb(0xFF040408), argb(0xFF08080F))
+    wpGlow(c, w * 0.18f, h * 0.18f, w * 0.95f, argb(0x666D3BFF))
+    wpGlow(c, w * 0.92f, h * 0.38f, w * 0.90f, argb(0x553B82FF))
+    wpGlow(c, w * 0.35f, h * 0.68f, w * 0.90f, argb(0x55D12BB0))
+    wpGlow(c, w * 0.88f, h * 0.96f, w * 0.80f, argb(0x4430C8B0))
+}
+
+// 7. Obsidian: kaala sheesha, tirchhi chamakti dharayen
+private fun wpObsidian(c: Canvas, w: Float, h: Float) {
+    val u = wpUnit(w)
+    wpGradient(c, w, h, argb(0xFF050506), argb(0xFF131318))
+    wpGlow(c, w * 0.9f, h * 0.05f, w * 0.8f, argb(0x1CFFFFFF))
+    wpGlow(c, w * 0.05f, h * 0.95f, w * 0.8f, argb(0x246A3CFF))
+    c.save()
+    c.rotate(-24f, w * 0.5f, h * 0.5f)
+    val band = floatArrayOf(0.10f, 0.22f, 0.06f, 0.14f, 0.04f)
+    val start = floatArrayOf(-0.35f, -0.05f, 0.30f, 0.52f, 0.85f)
+    for (i in 0 until 5) {
+        val x0 = w * start[i]
+        val bw = w * band[i]
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.shader = android.graphics.LinearGradient(
+            x0, 0f, x0 + bw, 0f,
+            intArrayOf(0x00FFFFFF, argb(0x16FFFFFF), 0x00FFFFFF),
+            floatArrayOf(0f, 0.5f, 1f),
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        c.drawRect(x0, -h * 0.3f, x0 + bw, h * 1.3f, p)
+        c.drawRect(x0 + bw * 0.5f - 0.7f * u, -h * 0.3f, x0 + bw * 0.5f + 0.7f * u, h * 1.3f, wpFill(argb(0x14FFFFFF)))
+    }
+    c.restore()
+}
+
 fun makePresetWallpaper(index: Int, w: Int, h: Int): Bitmap {
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val c = Canvas(bmp)
@@ -634,14 +682,14 @@ fun makePresetWallpaper(index: Int, w: Int, h: Int): Bitmap {
     when (index) {
         0 -> wpSilk(c, wf, hf)
         1 -> wpMountains(c, wf, hf)
-        2 -> wpNightSky(c, wf, hf)
-        3 -> wpHexGrid(c, wf, hf)
-        4 -> wpContour(c, wf, hf)
-        5 -> wpStripes(c, wf, hf)
+        2 -> wpMidnightAurora(c, wf, hf)
+        3 -> wpNeonNight(c, wf, hf)
+        4 -> wpDarkOcean(c, wf, hf)
+        5 -> wpMoonlit(c, wf, hf)
         6 -> wpOrbs(c, wf, hf)
-        7 -> wpRipples(c, wf, hf)
-        8 -> wpCarbon(c, wf, hf)
-        9 -> wpDots(c, wf, hf)
+        7 -> wpDeepSpace(c, wf, hf)
+        8 -> wpDarkMesh(c, wf, hf)
+        9 -> wpObsidian(c, wf, hf)
         10 -> wpMarble(c, wf, hf)
         11 -> wpEmber(c, wf, hf)
         else -> wpBlack(c, wf, hf)

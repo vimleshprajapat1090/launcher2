@@ -604,7 +604,6 @@ fun AppActionDialog(
                     onToggleHome
                 )
                 MenuItem(if (isHidden) "Hidden se wapas lao" else "App chhupao (Hide)", onToggleHidden)
-                MenuItem(if (isLocked) "App lock band karo" else "App lock lagao (PIN/fingerprint)", onToggleLock)
                 MenuItem("App info", onInfo)
                 MenuItem("Uninstall", onUninstall)
             } else {

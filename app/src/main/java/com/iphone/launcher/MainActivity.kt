@@ -20,6 +20,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -570,24 +571,9 @@ fun LauncherScreen(
     val visible = apps.filter { it.pkg !in hidden }
     val hiddenApps = apps.filter { it.pkg in hidden }
 
-    val pinLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        if (res.resultCode == Activity.RESULT_OK) {
-            openGroup = "Hidden" to hiddenApps
-            openGroupIsFolder = false
-        }
-    }
-
     val openHiddenApps: () -> Unit = {
-        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        val pinIntent = km.createConfirmDeviceCredentialIntent(
-            "Hidden apps",
-            "Phone ka PIN, pattern ya fingerprint daalo"
-        )
-        if (pinIntent != null) {
-            pinLauncher.launch(pinIntent)
-        } else {
-            Toast.makeText(context, "Hidden apps kholne ke liye phone ka PIN / pattern set karo", Toast.LENGTH_LONG).show()
-        }
+        openGroup = "Hidden" to hiddenApps
+        openGroupIsFolder = false
     }
     val openHiddenRef = rememberUpdatedState(openHiddenApps)
 
@@ -643,20 +629,7 @@ fun LauncherScreen(
         }
     }
 
-    val launch: (AppItem) -> Unit = { app ->
-        if (app.pkg in locked) {
-            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-            val ci = km.createConfirmDeviceCredentialIntent(app.label, "Phone ka PIN, pattern ya fingerprint daalo")
-            if (ci != null) {
-                pendingLaunch = app
-                lockLauncher.launch(ci)
-            } else {
-                Toast.makeText(context, "App Lock ke liye phone ka PIN / pattern set karo", Toast.LENGTH_LONG).show()
-            }
-        } else {
-            openApp(app)
-        }
-    }
+    val launch: (AppItem) -> Unit = { app -> openApp(app) }
 
     val backupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -894,6 +867,16 @@ fun LauncherScreen(
         val pageLayout = layoutState.value
         val pages: List<List<HomeItem>> = pageLayout.pages
         val pagerState = rememberPagerState(initialPage = 1, pageCount = { pages.size + 2 })
+
+        // Home par Back / back-gesture: launcher band nahi hoga (default launcher par nahi jayega).
+        // Overlay (search, folder, control center...) apne BackHandler se pehle band hote hain.
+        BackHandler(enabled = true) {
+            if (editing) {
+                editing = false
+            } else if (pagerState.currentPage != 1) {
+                scope.launch { pagerState.animateScrollToPage(1) }
+            }
+        }
 
         val dockCount = dock.size.coerceAtLeast(1)
         val dockIcon = minOf(iconSize.value, (maxWidth.value - 64f - 14f * (dockCount - 1)) / dockCount)
@@ -1317,8 +1300,6 @@ fun LauncherScreen(
                         showLabels = v
                         prefs.edit().putBoolean("labels", v).apply()
                     },
-                    MenuEntry("Icon theme: " + ThemedIcons.modeName(), true) { ThemedIcons.cycleMode(prefs) },
-                    MenuEntry("Icon tint rang badlo", true) { ThemedIcons.cycleTint(prefs) },
                     MenuEntry("Page effect: " + PageFxNames[pageEffect.coerceIn(0, 3)], true) {
                         val n = (pageEffect + 1) % PageFxNames.size
                         pageEffect = n
