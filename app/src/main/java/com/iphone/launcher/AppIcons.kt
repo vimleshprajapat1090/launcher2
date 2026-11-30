@@ -576,7 +576,7 @@ fun AppIcon(
         ) {
             IconImage(
                 app,
-                Modifier.size(size).shadow(4.dp, IconShape, ambientColor = Color.Black, spotColor = Color.Black)
+                Modifier.size(size)
             )
             if (showLabel) {
                 Spacer(Modifier.height(4.dp))

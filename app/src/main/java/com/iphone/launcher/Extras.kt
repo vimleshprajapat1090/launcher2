@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -124,15 +125,16 @@ fun Modifier.frosted(
     blurred: ImageBitmap?,
     screenW: Float,
     screenH: Float,
-    pos: Offset,
+    pos: State<Offset>,
     tint: Color
 ): Modifier = this.drawBehind {
     if (blurred != null && size.width > 0f && size.height > 0f) {
+        val p = pos.value
         val scale = maxOf(screenW / blurred.width, screenH / blurred.height)
         val offX = (screenW - blurred.width * scale) / 2f
         val offY = (screenH - blurred.height * scale) / 2f
-        var sx = (pos.x - offX) / scale
-        var sy = (pos.y - offY) / scale
+        var sx = (p.x - offX) / scale
+        var sy = (p.y - offY) / scale
         var sw = size.width / scale
         var sh = size.height / scale
         // lens jaisa halka zoom: glass ke andar peeche ka hissa thoda bada dikhta hai
@@ -150,7 +152,7 @@ fun Modifier.frosted(
             srcSize = IntSize(sw.toInt().coerceAtLeast(1), sh.toInt().coerceAtLeast(1)),
             dstSize = IntSize(size.width.toInt(), size.height.toInt()),
             colorFilter = GlassSaturation,
-            filterQuality = FilterQuality.High
+            filterQuality = FilterQuality.Low
         )
     }
     drawRect(tint)
@@ -162,9 +164,9 @@ val LocalFrost = compositionLocalOf<FrostInfo?> { null }
 
 fun Modifier.frostedAuto(tint: Color, fallback: Color): Modifier = composed {
     val info = LocalFrost.current
-    var pos by remember { mutableStateOf(Offset.Zero) }
+    val pos = remember { mutableStateOf(Offset.Zero) }
     this
-        .onGloballyPositioned { pos = it.positionInWindow() }
+        .onGloballyPositioned { pos.value = it.positionInWindow() }
         .frosted(
             info?.blurred,
             info?.w ?: 1f,

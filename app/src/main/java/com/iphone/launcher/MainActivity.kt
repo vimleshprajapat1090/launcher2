@@ -451,11 +451,6 @@ fun LauncherScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("launcher", Context.MODE_PRIVATE) }
-    remember {
-        FocusStore.ensureLoaded(context)
-        ThemedIcons.load(prefs)
-        0
-    }
     val apps by produceState(initialValue = emptyList<AppItem>(), context) {
         value = withContext(Dispatchers.Default) { loadApps(context) }
     }
@@ -481,15 +476,15 @@ fun LauncherScreen(
     var homeWidgets by remember { mutableStateOf(prefs.getBoolean("homewidgets", false)) }
     var showLabels by remember { mutableStateOf(prefs.getBoolean("labels", true)) }
     var iconStep by remember { mutableStateOf(prefs.getInt("iconstep", 1)) }
-    var pageEffect by remember { mutableStateOf(prefs.getInt("pageeffect", 0)) }
+    var pageEffect by remember { mutableStateOf(prefs.getInt("pageeffect", 0).coerceIn(0, 3)) }
+    var liteGlass by remember { mutableStateOf(prefs.getBoolean("liteglass", false)) }
+    remember { IconStyle.mode = prefs.getInt("iconstyle", 0); 0 }
     var locked by remember { mutableStateOf(readList("locked")) }
     var pendingLaunch by remember { mutableStateOf<AppItem?>(null) }
     var folders by remember { mutableStateOf(parseFolders(prefs.getString("folders", "")!!)) }
     var weatherCity by remember { mutableStateOf(prefs.getString("city", "")!!) }
     var searching by remember { mutableStateOf(false) }
     var showControl by remember { mutableStateOf(false) }
-    var showNotifCenter by remember { mutableStateOf(false) }
-    var showFocus by remember { mutableStateOf(false) }
     var showHomeMenu by remember { mutableStateOf(false) }
     var showCityDialog by remember { mutableStateOf(false) }
     var showWidgetPicker by remember { mutableStateOf(false) }
@@ -959,7 +954,7 @@ fun LauncherScreen(
             if (!editing) ctrl.bounds.clear()
         }
 
-        CompositionLocalProvider(LocalFrost provides FrostInfo(wallpaper?.blurred, screenW, screenH)) {
+        CompositionLocalProvider(LocalFrost provides FrostInfo(if (liteGlass) null else wallpaper?.blurred, screenW, screenH)) {
           Box(
             Modifier.fillMaxSize().pointerInput(editing) {
                 if (editing) {
@@ -1016,19 +1011,7 @@ fun LauncherScreen(
                     .pointerInput(Unit) { detectTwoFingerSwipeUp { openHiddenRef.value() } }
             ) {
                 HorizontalPager(state = pagerState, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
-                    Box(
-                        if (pageEffect == 1) {
-                            Modifier.fillMaxSize().graphicsLayer {
-                                val off = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                                val c = off.coerceIn(-1f, 1f)
-                                transformOrigin = TransformOrigin(if (c > 0f) 1f else 0f, 0.5f)
-                                rotationY = c * 60f
-                                cameraDistance = 14f * density
-                            }
-                        } else {
-                            Modifier.fillMaxSize()
-                        }
-                    ) {
+                    Box(Modifier.fillMaxSize().pageFx(pageEffect, pagerState, page)) {
                         if (page == 0) {
                             TodayPage(
                                 selected = widgets,
@@ -1136,8 +1119,7 @@ fun LauncherScreen(
                                     widgets = l
                                     saveList("widgets", l)
                                 },
-                                pageCount = pages.size,
-                                gridCols = cols
+                                pageCount = pages.size
                             )
                         }
                     }
@@ -1226,9 +1208,7 @@ fun LauncherScreen(
                     .height(46.dp)
                     .pointerInput(Unit) {
                         detectVerticalDragGestures { _, dragAmount ->
-                            if (dragAmount > 6f) {
-                                if (hasAccess) showNotifCenter = true else expandNotifications(context)
-                            }
+                            if (dragAmount > 6f) expandNotifications(context)
                         }
                     }
             )
@@ -1294,12 +1274,20 @@ fun LauncherScreen(
                         showLabels = v
                         prefs.edit().putBoolean("labels", v).apply()
                     },
-                    MenuEntry("Icon theme: " + ThemedIcons.modeName(), true) { ThemedIcons.cycleMode(prefs) },
-                    MenuEntry("Icon tint rang badlo", true) { ThemedIcons.cycleTint(prefs) },
-                    MenuEntry("Page effect: " + (if (pageEffect == 1) "3D" else "Normal"), true) {
-                        val n = if (pageEffect == 1) 0 else 1
+                    MenuEntry("Page effect: " + PageFxNames[pageEffect.coerceIn(0, 3)], true) {
+                        val n = (pageEffect + 1) % PageFxNames.size
                         pageEffect = n
                         prefs.edit().putInt("pageeffect", n).apply()
+                    },
+                    MenuEntry("Icon style: " + (if (IconStyle.mode == 0) "Graphite (unique)" else "Asli rang"), true) {
+                        val n = if (IconStyle.mode == 0) 1 else 0
+                        IconStyle.mode = n
+                        prefs.edit().putInt("iconstyle", n).apply()
+                    },
+                    MenuEntry("Glass: " + (if (liteGlass) "Halka (tez)" else "Full blur"), true) {
+                        val v = !liteGlass
+                        liteGlass = v
+                        prefs.edit().putBoolean("liteglass", v).apply()
                     },
                     MenuEntry("Layout reset (icons ki jagah wapas)") {
                         order = emptyList()
@@ -1320,7 +1308,7 @@ fun LauncherScreen(
                 val wallEntries = buildList<MenuEntry> {
                     add(MenuEntry("Photo se wallpaper lagao") { picker.launch("image/*") })
                     PRESET_NAMES.forEachIndexed { i, name ->
-                        add(MenuEntry("Wallpaper: " + name) { applyPreset(i) })
+                        add(MenuEntry("iPhone style: " + name) { applyPreset(i) })
                     }
                     if (wallpaper != null) {
                         add(MenuEntry("Wallpaper hatao") {
@@ -1423,13 +1411,6 @@ fun LauncherScreen(
                             Toast.makeText(context, "Double-tap lock pehle se chalu hai", Toast.LENGTH_SHORT).show()
                         } else {
                             requestLockAdmin(context)
-                        }
-                    },
-                    MenuEntry("Focus mode: " + focusLabel()) { showFocus = true },
-                    MenuEntry("Last crash log dekho") {
-                        try {
-                            context.startActivity(Intent(context, CrashActivity::class.java))
-                        } catch (e: Exception) {
                         }
                     },
                     MenuEntry("Default launcher banao") {
@@ -1572,14 +1553,6 @@ fun LauncherScreen(
 
             if (showControl) {
                 ControlCenter(media = media, onClose = { showControl = false })
-            }
-
-            if (showNotifCenter) {
-                NotificationCenterOverlay(onClose = { showNotifCenter = false })
-            }
-
-            if (showFocus) {
-                FocusDialog(onDismiss = { showFocus = false })
             }
 
             pendingWall?.let { bmp ->
