@@ -2,6 +2,8 @@ package com.iphone.launcher
 
 import android.app.NotificationManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -56,8 +58,24 @@ object FocusStore {
     val mode = mutableStateOf("none")
     val workApps = mutableStateOf<Set<String>>(emptySet())
     private var loaded = false
+    private val timerHandler = Handler(Looper.getMainLooper())
+    private var autoOffTask: Runnable? = null
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+
+    fun setAutoOff(ctx: Context, minutes: Int) {
+        autoOffTask?.let(timerHandler::removeCallbacks)
+        autoOffTask = null
+        if (minutes <= 0 || mode.value == "none") return
+        val expectedMode = mode.value
+        val appCtx = ctx.applicationContext
+        val task = Runnable {
+            if (mode.value == expectedMode) setMode(appCtx, "none")
+            autoOffTask = null
+        }
+        autoOffTask = task
+        timerHandler.postDelayed(task, minutes * 60_000L)
+    }
 
     fun ensureLoaded(ctx: Context) {
         if (loaded) return
@@ -76,6 +94,8 @@ object FocusStore {
     }
 
     fun setMode(ctx: Context, m: String) {
+        autoOffTask?.let(timerHandler::removeCallbacks)
+        autoOffTask = null
         mode.value = m
         prefs(ctx).edit().putString("focus", m).apply()
         try {
@@ -117,6 +137,7 @@ fun FocusDialog(onDismiss: () -> Unit) {
         0
     }
     var picking by remember { mutableStateOf(false) }
+    var autoOffMinutes by remember { mutableStateOf(0) }
     val mode = FocusStore.mode.value
     val allowed = FocusStore.workApps.value
     val apps by produceState(initialValue = emptyList<AppItem>(), picking) {
@@ -143,7 +164,7 @@ fun FocusDialog(onDismiss: () -> Unit) {
                         Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (on) Color(0x330A84FF) else Color.Transparent)
-                            .clickable { FocusStore.setMode(ctx, m.first) }
+                            .clickable { autoOffMinutes = 0; FocusStore.setMode(ctx, m.first) }
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -159,6 +180,23 @@ fun FocusDialog(onDismiss: () -> Unit) {
                     else -> "Sab notifications normal aa rahi hain."
                 }
                 Text(hint, color = Color(0xFFB0B0B5), fontSize = 12.sp)
+                if (mode != "none") {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Auto turn off", color = Color(0xFFB0B0B5), fontSize = 12.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                        listOf(0 to "Off", 30 to "30 min", 60 to "1 hour", 120 to "2 hours").forEach { option ->
+                            Text(
+                                option.second,
+                                color = if (autoOffMinutes == option.first) Color.White else Color(0xFFB0B0B5),
+                                fontSize = 11.sp,
+                                modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                                    .background(if (autoOffMinutes == option.first) Color(0xFF0A84FF) else Color(0x22FFFFFF))
+                                    .clickable { autoOffMinutes = option.first; FocusStore.setAutoOff(ctx, option.first) }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
                 if (mode == "work") {
                     Spacer(Modifier.height(8.dp))
                     Row(
