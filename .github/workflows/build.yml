@@ -21,8 +21,7 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: debug-keystore-v1
-      # Debug APK pehle: bug aaye to isse test karo (minify nahi hota, errors saaf dikhte hain)
-      - name: Build debug + release APK
+      - name: Build debug and release APKs
         run: gradle assembleDebug assembleRelease --stacktrace
       - uses: actions/upload-artifact@v4
         with:
