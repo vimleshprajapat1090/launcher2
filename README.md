@@ -18,3 +18,12 @@ Push to GitHub -> Actions -> "Build APK". Artifacts me do APK milte hain:
 
 ## Permissions jo dene padenge
 Notification access, Display over other apps, Contacts (sirf search ke liye), Policy access (system DND ke liye, optional)
+
+## Naye iPhone features
+- Lock Screen: unlock ke baad bada clock, date, weather, notifications, torch + camera. Upar swipe karke kholo. (Menu > iPhone Features me ON/OFF)
+- App Switcher: bilkul neeche beech me upar swipe karo (ya menu se). Card tap = app, card upar swipe = band + background process kill. Asli recents ke liye Usage access do.
+- StandBy: charging + landscape + 30 sec kuch na chhuo -> bada clock, date, weather, music. Raat me lal rang. Tap karke hatao.
+- Home animation: app khulte waqt home zoom + fade, wapas aane par zoom-in.
+- Quick Actions: app icon dabake rakho -> app ke shortcuts (default launcher ho tab), Share, baaki options.
+- Awaaz + haptic: page badalna, app kholna, menu, lock/unlock par halki awaaz aur vibration. Silent mode me sirf haptic.
+
