@@ -177,15 +177,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Time, date aur battery live rakhne ke liye (screen on / unlock par turant sahi time)
+    private val liveReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            if (i?.action == Intent.ACTION_BATTERY_CHANGED) {
+                LiveBattery.update(i)
+            } else {
+                LiveClock.refresh()
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         IslandState.launcherVisible = true
+        val f = android.content.IntentFilter()
+        f.addAction(Intent.ACTION_TIME_TICK)
+        f.addAction(Intent.ACTION_TIME_CHANGED)
+        f.addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        f.addAction(Intent.ACTION_DATE_CHANGED)
+        f.addAction(Intent.ACTION_SCREEN_ON)
+        f.addAction(Intent.ACTION_USER_PRESENT)
+        f.addAction(Intent.ACTION_BATTERY_CHANGED)
+        try {
+            val sticky = ContextCompat.registerReceiver(this, liveReceiver, f, ContextCompat.RECEIVER_NOT_EXPORTED)
+            LiveBattery.update(sticky)
+        } catch (e: Exception) {
+        }
+        LiveClock.refresh()
     }
 
     // Floating window / split screen me launcher onPause hota hai par dikhta rehta hai,
     // isliye "dikh raha hai" ka hisaab onStop se rakhte hain (warna do Island dikhte the)
     override fun onStop() {
         IslandState.launcherVisible = false
+        try {
+            unregisterReceiver(liveReceiver)
+        } catch (e: Exception) {
+        }
         super.onStop()
     }
 
@@ -461,9 +490,14 @@ fun LauncherScreen(
     val scope = rememberCoroutineScope()
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val lifeOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    var resumeTick by remember { mutableStateOf(0) }
     DisposableEffect(lifeOwner) {
         val ob = androidx.lifecycle.LifecycleEventObserver { _, ev ->
-            if (ev == androidx.lifecycle.Lifecycle.Event.ON_RESUME) focusManager.clearFocus(true)
+            if (ev == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                focusManager.clearFocus(true)
+                LiveClock.refresh()
+                resumeTick += 1
+            }
         }
         lifeOwner.lifecycle.addObserver(ob)
         onDispose { lifeOwner.lifecycle.removeObserver(ob) }
@@ -491,12 +525,12 @@ fun LauncherScreen(
     var order by remember { mutableStateOf(readList("order")) }
     var widgets by remember {
         mutableStateOf(
-            if (prefs.contains("widgets")) readList("widgets")
+            if (prefs.contains("widgets")) readList("widgets").filter { it != "screentime" }
             else listOf("clock", "date", "weather", "battery", "music")
         )
     }
     var dockMax by remember { mutableStateOf(prefs.getInt("dockmax", 4)) }
-    var dockStyle by remember { mutableStateOf(prefs.getInt("dockstyle", 0).coerceIn(0, 2)) }
+    var dockStyle by remember { mutableStateOf(prefs.getInt("dockstyle", 0).coerceIn(0, 4)) }
     var gestureDoubleTapLock by remember { mutableStateOf(prefs.getBoolean("gesture_double_lock", true)) }
     var gestureSwipeSearch by remember { mutableStateOf(prefs.getBoolean("gesture_swipe_search", true)) }
     var gestureTwoFingerHide by remember { mutableStateOf(prefs.getBoolean("gesture_two_finger_hide", true)) }
@@ -505,6 +539,14 @@ fun LauncherScreen(
     var iconStep by remember { mutableStateOf(prefs.getInt("iconstep", 1)) }
     var pageEffect by remember { mutableStateOf(prefs.getInt("pageeffect", 0).coerceIn(0, 3)) }
     var liteGlass by remember { mutableStateOf(prefs.getBoolean("liteglass", false)) }
+    var wpAuto by remember { mutableStateOf(prefs.getInt("wpauto", 0).coerceIn(0, 2)) }
+    remember {
+        FolderStyle.mode = prefs.getInt("folderstyle", 0).coerceIn(0, 2)
+        LabelPrefs.size = prefs.getInt("labelsize", 1).coerceIn(0, 2)
+        LabelPrefs.bold = prefs.getBoolean("labelbold", false)
+        GlassLevel.v = prefs.getInt("glasslevel", 2).coerceIn(0, 2)
+        0
+    }
     var locked by remember { mutableStateOf(readList("locked")) }
     var pendingLaunch by remember { mutableStateOf<AppItem?>(null) }
     var folders by remember { mutableStateOf(parseFolders(prefs.getString("folders", "")!!)) }
@@ -541,29 +583,29 @@ fun LauncherScreen(
 
     val weather by produceState<WeatherNow?>(
         initialValue = if (weatherCity.isBlank()) null else readWeatherCache(prefs),
-        weatherCity
+        weatherCity,
+        resumeTick
     ) {
         while (true) {
             if (weatherCity.isBlank()) {
                 value = null
             } else {
-                val f = withContext(Dispatchers.IO) { fetchWeatherNow(weatherCity) }
-                if (f != null) {
-                    value = f
-                    writeWeatherCache(prefs, f)
+                val tk = "wx_time_" + weatherCity
+                val stale = System.currentTimeMillis() - prefs.getLong(tk, 0L) > 5 * 60 * 1000L
+                if (stale || value == null) {
+                    val f = withContext(Dispatchers.IO) { fetchWeatherNow(weatherCity) }
+                    if (f != null) {
+                        value = f
+                        writeWeatherCache(prefs, f)
+                        prefs.edit().putLong(tk, System.currentTimeMillis()).apply()
+                    }
                 }
             }
-            delay(30 * 60 * 1000L)
+            delay(10 * 60 * 1000L)
         }
     }
 
-    val battery by produceState(initialValue = -1) {
-        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-        while (true) {
-            value = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            delay(60_000)
-        }
-    }
+    val battery = LiveBattery.level
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -843,6 +885,27 @@ fun LauncherScreen(
             }
             if (ok) wallVersion += 1
         }
+    }
+
+    // Wallpaper auto-badlo: sirf dark wallpapers, ek ke baad ek
+    fun autoWallpaper() {
+        val mode = prefs.getInt("wpauto", 0)
+        if (mode == 0) return
+        val gap = if (mode == 1) 24L * 3600_000L else 6L * 3600_000L
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLong("wpautolast", 0L) < gap) return
+        val pool = intArrayOf(9, 7, 2, 5, 8, 3, 4)
+        val idx = prefs.getInt("wpautoidx", 0)
+        prefs.edit().putLong("wpautolast", now).putInt("wpautoidx", idx + 1).apply()
+        applyPreset(pool[idx % pool.size])
+    }
+
+    DisposableEffect(lifeOwner) {
+        val ob = androidx.lifecycle.LifecycleEventObserver { _, ev ->
+            if (ev == androidx.lifecycle.Lifecycle.Event.ON_RESUME) autoWallpaper()
+        }
+        lifeOwner.lifecycle.addObserver(ob)
+        onDispose { lifeOwner.lifecycle.removeObserver(ob) }
     }
 
     fun handleDrop(app: AppItem, index: Int, merge: Boolean) {
@@ -1186,13 +1249,15 @@ fun LauncherScreen(
 
                 Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
                     Row(
-                        Modifier.clip(RoundedCornerShape(32.dp))
+                        Modifier.clip(RoundedCornerShape(if (dockStyle == 3) 50.dp else 32.dp))
                             .onGloballyPositioned { dockPos = it.positionInWindow() }
                             .then(
                                 when (dockStyle) {
                                     1 -> Modifier.background(Color(0xDD17191F))
                                     2 -> Modifier.background(Color(0x22FFFFFF))
-                                    else -> Modifier.glass(RoundedCornerShape(32.dp), Color(0x22FFFFFF), Color(0x66FFFFFF))
+                                    3 -> Modifier.glass(RoundedCornerShape(50.dp), glassTint(), glassFallback())
+                                    4 -> Modifier
+                                    else -> Modifier.glass(RoundedCornerShape(32.dp), glassDockTint(), glassDockFallback())
                                 }
                             )
                             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1301,9 +1366,30 @@ fun LauncherScreen(
                         dockMax = n
                         prefs.edit().putInt("dockmax", n).apply()
                     },
-                    MenuEntry("Dock style: " + listOf("Liquid Glass", "Dark Glass", "Light Minimal")[dockStyle], true) {
-                        dockStyle = (dockStyle + 1) % 3
+                    MenuEntry("Dock style: " + listOf("Liquid Glass", "Dark Glass", "Light Minimal", "Floating Pill", "Bina background")[dockStyle], true) {
+                        dockStyle = (dockStyle + 1) % 5
                         prefs.edit().putInt("dockstyle", dockStyle).apply()
+                    },
+                    MenuEntry("Folder look: " + listOf("Glass", "Dark", "Light")[FolderStyle.mode], true) {
+                        val n = (FolderStyle.mode + 1) % 3
+                        FolderStyle.mode = n
+                        prefs.edit().putInt("folderstyle", n).apply()
+                    },
+                    MenuEntry("Naam ka size: " + listOf("Chhota", "Normal", "Bada")[LabelPrefs.size], true) {
+                        val n = (LabelPrefs.size + 1) % 3
+                        LabelPrefs.size = n
+                        prefs.edit().putInt("labelsize", n).apply()
+                    },
+                    MenuEntry("Naam bold: " + (if (LabelPrefs.bold) "ON" else "OFF"), true) {
+                        val v = !LabelPrefs.bold
+                        LabelPrefs.bold = v
+                        prefs.edit().putBoolean("labelbold", v).apply()
+                    },
+                    MenuEntry("Wallpaper auto-badlo: " + listOf("Band", "Roz", "Har 6 ghante")[wpAuto], true) {
+                        val n = (wpAuto + 1) % 3
+                        wpAuto = n
+                        prefs.edit().putInt("wpauto", n).putLong("wpautolast", 0L).apply()
+                        if (n != 0) autoWallpaper()
                     },
                     MenuEntry("App ke naam: " + (if (showLabels) "ON" else "OFF"), true) {
                         val v = !showLabels
@@ -1314,6 +1400,11 @@ fun LauncherScreen(
                         val n = (pageEffect + 1) % PageFxNames.size
                         pageEffect = n
                         prefs.edit().putInt("pageeffect", n).apply()
+                    },
+                    MenuEntry("Widget/Dock glass: " + listOf("Gehra", "Normal", "Transparent")[GlassLevel.v], true) {
+                        val n = (GlassLevel.v + 1) % 3
+                        GlassLevel.v = n
+                        prefs.edit().putInt("glasslevel", n).apply()
                     },
                     MenuEntry("Glass: " + (if (liteGlass) "Halka (tez)" else "Full blur"), true) {
                         val v = !liteGlass

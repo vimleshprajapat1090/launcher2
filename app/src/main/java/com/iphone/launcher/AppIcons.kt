@@ -90,10 +90,26 @@ val IconShape: Shape = GenericShape { size, _ ->
 // MainActivity me font file milne par yahan set hota hai
 var AppFont: FontFamily = FontFamily.Default
 
+// App ke naam ka size (0 chhota, 1 normal, 2 bada) aur bold
+object LabelPrefs {
+    var size by mutableStateOf(1)
+    var bold by mutableStateOf(false)
+}
+
+// Folder ka look: 0 Glass, 1 Dark, 2 Light
+object FolderStyle {
+    var mode by mutableStateOf(0)
+}
+
 val labelStyle: TextStyle
     get() = TextStyle(
         color = Color.White,
-        fontSize = 11.sp,
+        fontSize = when (LabelPrefs.size) {
+            0 -> 10.sp
+            2 -> 12.5.sp
+            else -> 11.sp
+        },
+        fontWeight = if (LabelPrefs.bold) FontWeight.SemiBold else FontWeight.Normal,
         textAlign = TextAlign.Center,
         fontFamily = AppFont,
         shadow = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 1f), 5f)
@@ -603,9 +619,20 @@ fun AppIcon(
 
 @Composable
 fun FolderGlyph(apps: List<AppItem>, size: Dp) {
+    val fm = FolderStyle.mode
     Box(
         Modifier.size(size)
-            .glass(IconShape, Color(0x33FFFFFF), Color(0x55FFFFFF))
+            .then(
+                when (fm) {
+                    1 -> Modifier.clip(IconShape).background(
+                        Brush.verticalGradient(listOf(Color(0xFF30333B), Color(0xFF14161B)))
+                    )
+                    2 -> Modifier.clip(IconShape).background(
+                        Brush.verticalGradient(listOf(Color(0xFFF7F7FA), Color(0xFFD5D8DF)))
+                    )
+                    else -> Modifier.glass(IconShape, Color(0x33FFFFFF), Color(0x55FFFFFF))
+                }
+            )
             .padding(size * 0.08f)
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly) {

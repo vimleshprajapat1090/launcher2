@@ -105,7 +105,6 @@ val WIDGET_CATALOG = listOf(
     "music" to "Music",
     "week" to "Week (hafta ek nazar me)",
     "memory" to "RAM (memory)",
-    "screentime" to "Screen time (aaj ka)",
     "stack" to "Smart Stack (swipe karke badlo)"
 )
 
@@ -823,7 +822,7 @@ fun HomeWidgets(
 
 @Composable
 fun WidgetCard(modifier: Modifier, content: @Composable () -> Unit) {
-    Box(modifier.glass(RoundedCornerShape(26.dp), Color(0x40000000), Color(0x66000000))) {
+    Box(modifier.glass(RoundedCornerShape(26.dp), glassTint(), glassFallback())) {
         content()
     }
 }
@@ -841,12 +840,8 @@ class WidgetData(
 fun rememberWidgetData(): WidgetData {
     val context = LocalContext.current
     val is24 = DateFormat.is24HourFormat(context)
-    val now by produceState(initialValue = System.currentTimeMillis()) {
-        while (true) {
-            delay(10_000)
-            value = System.currentTimeMillis()
-        }
-    }
+    // LiveClock har minute, screen on, unlock aur resume par turant update hota hai
+    val now = LiveClock.now
     val date = Date(now)
     val loc = Locale.getDefault()
     return WidgetData(
@@ -892,41 +887,14 @@ fun WidgetBody(
             }
         }
         "calendar" -> CalendarBody()
-        "weather" -> {
-            if (weather != null) {
-                Column(
-                    Modifier.fillMaxSize().clickable { onWeatherClick() }.padding(16.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(weather.city.uppercase(), color = Color(0xFF64D2FF), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text(weather.temp.toString() + "\u00B0", color = Color.White, fontSize = 52.sp, fontWeight = FontWeight.Light)
-                    Column {
-                        Text(weather.desc, color = Color.White, fontSize = 14.sp)
-                        Text(
-                            "H:" + weather.high + "\u00B0  L:" + weather.low + "\u00B0",
-                            color = Color(0xFFB0B0B5),
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-            } else {
-                Column(
-                    Modifier.fillMaxSize().clickable { onWeatherClick() }.padding(16.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("WEATHER", color = Color(0xFF64D2FF), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text("--", color = Color.White, fontSize = 52.sp, fontWeight = FontWeight.Light)
-                    Text("Sheher set karne ke liye tap karo", color = Color(0xFFB0B0B5), fontSize = 13.sp)
-                }
-            }
-        }
+        "weather" -> WeatherBody(weather, onWeatherClick)
         "battery" -> {
             val pct = battery.coerceIn(0, 100)
             Column(
                 Modifier.fillMaxSize().padding(16.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("BATTERY", color = Color(0xFF30D158), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(if (LiveBattery.charging) "BATTERY \u26A1" else "BATTERY", color = Color(0xFF30D158), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text(
                     if (battery >= 0) battery.toString() + "%" else "--",
                     color = Color.White,
@@ -940,7 +908,6 @@ fun WidgetBody(
         "storage" -> StorageBody()
         "week" -> WeekBody()
         "memory" -> MemoryBody()
-        "screentime" -> ScreenTimeBody()
         "notes" -> {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Text("NOTES", color = Color(0xFFFFD60A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -1041,6 +1008,8 @@ fun BarMeter(fraction: Float, color: Color) {
 
 @Composable
 fun StorageBody() {
+    val tick = LiveClock.now / 60000L
+    if (tick < 0L) return
     val text = try {
         val st = StatFs(Environment.getDataDirectory().path)
         val total = st.blockCountLong * st.blockSizeLong
@@ -1069,7 +1038,7 @@ fun StorageBody() {
 
 @Composable
 fun CalendarBody() {
-    val cal = Calendar.getInstance()
+    val cal = Calendar.getInstance().apply { timeInMillis = LiveClock.now }
     val today = cal.get(Calendar.DAY_OF_MONTH)
     val monthName = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(cal.time)
     val first = cal.clone() as Calendar
@@ -1120,9 +1089,6 @@ fun openWidgetTarget(context: Context, id: String) {
             "battery" -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
             "storage" -> Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
             "memory" -> Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)
-            "screentime" ->
-                if (hasUsageAccess(context)) null
-                else Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
             else -> null
         }
         if (intent != null) {
@@ -1136,7 +1102,7 @@ fun openWidgetTarget(context: Context, id: String) {
 // Is hafte ke 7 din, aaj wala laal gola
 @Composable
 fun WeekBody() {
-    val cal = Calendar.getInstance()
+    val cal = Calendar.getInstance().apply { timeInMillis = LiveClock.now }
     val todayKey = cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
     val back = (cal.get(Calendar.DAY_OF_WEEK) - cal.firstDayOfWeek + 7) % 7
     val start = cal.clone() as Calendar
@@ -1221,74 +1187,5 @@ fun MemoryBody() {
             }
         }
         BarMeter(usedFraction, if (usedFraction > 0.85f) Color(0xFFFF453A) else Color(0xFFBF5AF2))
-    }
-}
-
-private fun hasUsageAccess(context: Context): Boolean {
-    return try {
-        val ops = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-        val mode = ops.checkOpNoThrow("android:get_usage_stats", android.os.Process.myUid(), context.packageName)
-        mode == AppOpsManager.MODE_ALLOWED
-    } catch (e: Exception) {
-        false
-    }
-}
-
-private fun todayScreenTimeMs(context: Context): Long {
-    return try {
-        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val cal = Calendar.getInstance()
-        cal.set(Calendar.HOUR_OF_DAY, 0)
-        cal.set(Calendar.MINUTE, 0)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
-        val stats = usm.queryAndAggregateUsageStats(cal.timeInMillis, System.currentTimeMillis())
-        var total = 0L
-        for ((pkg, st) in stats) {
-            if (pkg != context.packageName) total += st.totalTimeInForeground
-        }
-        total
-    } catch (e: Exception) {
-        0L
-    }
-}
-
-// Aaj phone kitni der chala (Usage access permission chahiye)
-@Composable
-fun ScreenTimeBody() {
-    val context = LocalContext.current
-    val ms by produceState(initialValue = if (hasUsageAccess(context)) todayScreenTimeMs(context) else -1L) {
-        while (true) {
-            delay(60_000)
-            value = if (hasUsageAccess(context)) todayScreenTimeMs(context) else -1L
-        }
-    }
-    Column(
-        Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text("SCREEN TIME", color = Color(0xFFFF9F0A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        if (ms < 0L) {
-            Text(
-                "Tap karke Usage access allow karo",
-                color = Color.White,
-                fontSize = 15.sp
-            )
-            Text("Phir yahan aaj ka time dikhega", color = Color(0xFFB0B0B5), fontSize = 12.sp)
-        } else {
-            val totalMin = ms / 60000L
-            val h = totalMin / 60L
-            val m = totalMin % 60L
-            Column {
-                Text(
-                    if (h > 0L) h.toString() + "h " + m.toString() + "m" else m.toString() + "m",
-                    color = Color.White,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Light
-                )
-                Text("aaj", color = Color(0xFFB0B0B5), fontSize = 13.sp)
-            }
-            BarMeter((ms.toFloat() / (8f * 3600000f)).coerceIn(0f, 1f), Color(0xFFFF9F0A))
-        }
     }
 }

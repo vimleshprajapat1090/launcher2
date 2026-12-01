@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +37,35 @@ import androidx.compose.ui.unit.sp
 //   glyph halka ho to dark tile, gehra ho to light tile (rangbirange background gaya)
 // - chamak + kinara drawWithCache se (ek baar banta hai, scroll me lag nahi)
 // ---------------------------------------------------------------
+
+// Widgets / dock ka glass kitna transparent ho: 0 gehra, 1 normal, 2 transparent
+object GlassLevel {
+    var v by mutableStateOf(2)
+}
+
+fun glassTint(): Color = when (GlassLevel.v) {
+    0 -> Color(0x66000000)
+    2 -> Color(0x14000000)
+    else -> Color(0x40000000)
+}
+
+fun glassFallback(): Color = when (GlassLevel.v) {
+    0 -> Color(0x99000000)
+    2 -> Color(0x3A000000)
+    else -> Color(0x66000000)
+}
+
+fun glassDockTint(): Color = when (GlassLevel.v) {
+    0 -> Color(0x44FFFFFF)
+    2 -> Color(0x0DFFFFFF)
+    else -> Color(0x22FFFFFF)
+}
+
+fun glassDockFallback(): Color = when (GlassLevel.v) {
+    0 -> Color(0x99FFFFFF)
+    2 -> Color(0x33FFFFFF)
+    else -> Color(0x66FFFFFF)
+}
 
 private val DarkTile = Brush.verticalGradient(listOf(Color(0xFF34373E), Color(0xFF16181D)))
 private val LightTile = Brush.verticalGradient(listOf(Color(0xFFFAFAFC), Color(0xFFD9DBE2)))
