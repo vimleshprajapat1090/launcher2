@@ -596,12 +596,10 @@ fun LauncherScreen(
     val fxView = androidx.compose.ui.platform.LocalView.current
     remember {
         FxPrefs.load(prefs)
-        Recents.load(prefs)
         0
     }
     LaunchedEffect(Unit) { withContext(Dispatchers.Default) { Fx.init(context) } }
     var showLock by remember { mutableStateOf(false) }
-    var showSwitcher by remember { mutableStateOf(false) }
     var standByOn by remember { mutableStateOf(false) }
     val homeScale = remember { androidx.compose.animation.core.Animatable(1f) }
     val homeAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
@@ -706,7 +704,6 @@ fun LauncherScreen(
         val li = context.packageManager.getLaunchIntentForPackage(app.pkg)
         if (li != null) {
             Fx.tap(fxView)
-            Recents.noteLaunched(prefs, app.pkg)
             if (FxPrefs.animations) {
                 // Home thoda bada hoke fade hota hai jab app icon se khulti hai
                 scope.launch {
@@ -1642,7 +1639,6 @@ fun LauncherScreen(
                 )
 
                 val fxEntries = listOf(
-                    MenuEntry("App Switcher kholo (recent apps)") { showSwitcher = true },
                     MenuEntry("Lock screen abhi dikhao") { showLock = true },
                     MenuEntry("Lock screen unlock ke baad: " + if (FxPrefs.lockScreen) "ON" else "OFF", true) {
                         FxPrefs.lockScreen = !FxPrefs.lockScreen
@@ -1657,16 +1653,12 @@ fun LauncherScreen(
                         prefs.edit().putBoolean("fx_sounds", FxPrefs.sounds).apply()
                         if (FxPrefs.sounds) Fx.pop(fxView)
                     },
+                    MenuEntry("Awaaz + vibration TEST (dikkat kahan hai batayega)") {
+                        Toast.makeText(context, Fx.test(fxView), Toast.LENGTH_LONG).show()
+                    },
                     MenuEntry("App open/close animation: " + if (FxPrefs.animations) "ON" else "OFF", true) {
                         FxPrefs.animations = !FxPrefs.animations
                         prefs.edit().putBoolean("fx_anim", FxPrefs.animations).apply()
-                    },
-                    MenuEntry("Recents ke liye Usage access do") {
-                        try {
-                            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "Settings nahi khuli", Toast.LENGTH_SHORT).show()
-                        }
                     }
                 )
 
@@ -1856,30 +1848,6 @@ fun LauncherScreen(
             }
 
             // ================= iPHONE FEATURES =================
-            // App Switcher: bilkul neeche beech me upar swipe karo
-            if (!editing && !showSwitcher && !showLock) {
-                Box(
-                    Modifier.align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .width(140.dp)
-                        .height(18.dp)
-                        .pointerInput(Unit) {
-                            var total = 0f
-                            detectVerticalDragGestures(
-                                onDragStart = { total = 0f },
-                                onDragEnd = {
-                                    if (total < -90f) showSwitcher = true
-                                },
-                                onDragCancel = { total = 0f },
-                                onVerticalDrag = { change, dy ->
-                                    change.consume()
-                                    total += dy
-                                }
-                            )
-                        }
-                )
-            }
-
             // Page badalne par halka tick
             var lastTickPage by remember { mutableStateOf(pagerState.currentPage) }
             LaunchedEffect(pagerState.currentPage) {
@@ -1892,23 +1860,11 @@ fun LauncherScreen(
             LaunchedEffect(showControl) { if (showControl) Fx.pop(fxView) }
             LaunchedEffect(showNotifCenter) { if (showNotifCenter) Fx.pop(fxView) }
 
-            if (showSwitcher) {
-                LaunchedEffect(Unit) { Fx.pop(fxView) }
-                AppSwitcher(
-                    apps = visible,
-                    onOpen = { app ->
-                        showSwitcher = false
-                        launch(app)
-                    },
-                    onClose = { showSwitcher = false }
-                )
-            }
-
             // StandBy: charging + landscape + 30 sec kuch na chhua
             val cfg = androidx.compose.ui.platform.LocalConfiguration.current
             val landscape = cfg.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
             val overlaysOpen = editing || showHomeMenu || menuApp != null || searching || showControl ||
-                showNotifCenter || showSwitcher || openGroup != null || showLock || pendingWall != null ||
+                showNotifCenter || openGroup != null || showLock || pendingWall != null ||
                 showFocus || showCityDialog || showWidgetPicker || showHideManager || folderMenu != null
             val canStandBy = FxPrefs.standBy && LiveBattery.charging && landscape
             LaunchedEffect(canStandBy, overlaysOpen) {
