@@ -79,6 +79,7 @@ class MediaWatcher(private val context: Context) {
 
     private var lastRawArt: android.graphics.Bitmap? = null
     private var lastArt: ImageBitmap? = null
+    private var lastPkg: String? = null
 
     private val callback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) {
@@ -228,8 +229,19 @@ class MediaWatcher(private val context: Context) {
                 lastArt = raw?.asImageBitmap()
             }
             val next = MediaInfo(title, artist, playing, lastArt, pkg)
-            if (info != next) info = next
-            if (playing) dismissed = false
+            if (info != next) {
+                info = next
+                // sirf tab wapas dikhao jab gaana/state sach me badla (poll se har 3 sec nahi)
+                if (playing) dismissed = false
+            }
+            if (pkg.isNotEmpty() && pkg != lastPkg) {
+                lastPkg = pkg
+                try {
+                    context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+                        .edit().putString("lastmediapkg", pkg).apply()
+                } catch (e: Exception) {
+                }
+            }
         } else {
             val last = info
             if (last != null && last.playing) {
@@ -243,6 +255,21 @@ class MediaWatcher(private val context: Context) {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
             am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        } catch (e: Exception) {
+        }
+    }
+
+    // Kisi ek music app ko seedha play key bhejo (jab abhi koi session active nahi)
+    private fun sendKeyTo(pkg: String, code: Int) {
+        try {
+            val down = android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON)
+            down.setPackage(pkg)
+            down.putExtra(android.content.Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, code))
+            context.sendBroadcast(down)
+            val up = android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON)
+            up.setPackage(pkg)
+            up.putExtra(android.content.Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_UP, code))
+            context.sendBroadcast(up)
         } catch (e: Exception) {
         }
     }
@@ -263,7 +290,23 @@ class MediaWatcher(private val context: Context) {
                 c.transportControls.play()
             }
         } else {
-            sendKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            // Koi active session nahi: pichhli music app ko seedha PLAY bhejo, 1.5 sec me na chale to system key
+            val pkg = lastPkg ?: try {
+                context.getSharedPreferences("launcher", Context.MODE_PRIVATE).getString("lastmediapkg", null)
+            } catch (e: Exception) {
+                null
+            }
+            if (pkg != null) {
+                sendKeyTo(pkg, KeyEvent.KEYCODE_MEDIA_PLAY)
+                handler.postDelayed({
+                    val st = controller?.playbackState?.state
+                    if (st != PlaybackState.STATE_PLAYING && st != PlaybackState.STATE_BUFFERING) {
+                        sendKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+                    }
+                }, 1500)
+            } else {
+                sendKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            }
         }
         dismissed = false
     }

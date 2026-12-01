@@ -177,11 +177,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // StandBy ke liye: kab aakhri baar screen chhui gayi
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        Idle.last = System.currentTimeMillis()
+    }
+
     // Time, date aur battery live rakhne ke liye (screen on / unlock par turant sahi time)
     private val liveReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
             if (i?.action == Intent.ACTION_BATTERY_CHANGED) {
                 LiveBattery.update(i)
+            } else if (i?.action == Intent.ACTION_SCREEN_OFF) {
+                if (IslandState.launcherVisible) LockFx.armed = true
             } else {
                 LiveClock.refresh()
             }
@@ -197,6 +205,7 @@ class MainActivity : ComponentActivity() {
         f.addAction(Intent.ACTION_TIMEZONE_CHANGED)
         f.addAction(Intent.ACTION_DATE_CHANGED)
         f.addAction(Intent.ACTION_SCREEN_ON)
+        f.addAction(Intent.ACTION_SCREEN_OFF)
         f.addAction(Intent.ACTION_USER_PRESENT)
         f.addAction(Intent.ACTION_BATTERY_CHANGED)
         try {
@@ -210,6 +219,12 @@ class MainActivity : ComponentActivity() {
     // Floating window / split screen me launcher onPause hota hai par dikhta rehta hai,
     // isliye "dikh raha hai" ka hisaab onStop se rakhte hain (warna do Island dikhte the)
     override fun onStop() {
+        // Screen band hone ki wajah se stop hua? To agli baar unlock par Lock Screen dikhana hai
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            if (IslandState.launcherVisible && !pm.isInteractive) LockFx.armed = true
+        } catch (e: Exception) {
+        }
         IslandState.launcherVisible = false
         try {
             unregisterReceiver(liveReceiver)
@@ -577,6 +592,43 @@ fun LauncherScreen(
     val ctrl = remember { DragController() }
     val haptic = LocalHapticFeedback.current
 
+    // ---- iPhone features: sound/haptic, lock screen, standby, app switcher, animation ----
+    val fxView = androidx.compose.ui.platform.LocalView.current
+    remember {
+        FxPrefs.load(prefs)
+        Recents.load(prefs)
+        0
+    }
+    LaunchedEffect(Unit) { withContext(Dispatchers.Default) { Fx.init(context) } }
+    var showLock by remember { mutableStateOf(false) }
+    var showSwitcher by remember { mutableStateOf(false) }
+    var standByOn by remember { mutableStateOf(false) }
+    val homeScale = remember { androidx.compose.animation.core.Animatable(1f) }
+    val homeAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
+
+    // Home screen "wapas aane" ka animation (app band karke ya unlock karke aane par)
+    val playReturnAnim: () -> Unit = {
+        scope.launch {
+            homeScale.snapTo(1.12f)
+            homeAlpha.snapTo(0.25f)
+            scope.launch {
+                homeAlpha.animateTo(1f, androidx.compose.animation.core.tween(300))
+            }
+            homeScale.animateTo(
+                1f,
+                androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 260f)
+            )
+        }
+    }
+
+    LaunchedEffect(resumeTick) {
+        if (LockFx.armed) {
+            LockFx.armed = false
+            if (FxPrefs.lockScreen) showLock = true
+        }
+        if (FxPrefs.animations && resumeTick > 0 && !showLock) playReturnAnim()
+    }
+
     val wallpaper by produceState<WallpaperImages?>(initialValue = null, wallVersion) {
         value = withContext(Dispatchers.IO) { loadWallpaper(context) }
     }
@@ -653,6 +705,22 @@ fun LauncherScreen(
     val openApp: (AppItem) -> Unit = { app ->
         val li = context.packageManager.getLaunchIntentForPackage(app.pkg)
         if (li != null) {
+            Fx.tap(fxView)
+            Recents.noteLaunched(prefs, app.pkg)
+            if (FxPrefs.animations) {
+                // Home thoda bada hoke fade hota hai jab app icon se khulti hai
+                scope.launch {
+                    homeScale.animateTo(1.1f, androidx.compose.animation.core.tween(240))
+                }
+                scope.launch {
+                    homeAlpha.animateTo(0.3f, androidx.compose.animation.core.tween(240))
+                }
+                scope.launch {
+                    // Agar app nahi khuli to home wapas normal
+                    delay(2200)
+                    if (IslandState.launcherVisible) playReturnAnim()
+                }
+            }
             val opts = try {
                 val act = context as Activity
                 if (LaunchAnchor.valid) {
@@ -1080,6 +1148,11 @@ fun LauncherScreen(
 
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 44.dp)
+                    .graphicsLayer {
+                        scaleX = homeScale.value
+                        scaleY = homeScale.value
+                        alpha = homeAlpha.value
+                    }
                     .pointerInput(gestureTwoFingerHide) {
                         if (gestureTwoFingerHide) detectTwoFingerSwipeUp { openHiddenRef.value() }
                     }
@@ -1122,7 +1195,10 @@ fun LauncherScreen(
                                     .then(
                                         if (gestureDoubleTapLock) {
                                             Modifier.pointerInput(Unit) {
-                                                detectTapGestures(onDoubleTap = { lockScreen(context) })
+                                                detectTapGestures(onDoubleTap = {
+                                                    Fx.lock(fxView)
+                                                    lockScreen(context)
+                                                })
                                             }
                                         } else Modifier
                                     )
@@ -1565,9 +1641,39 @@ fun LauncherScreen(
                     MenuEntry("Backup se restore karo") { restoreLauncher.launch(arrayOf("*/*")) }
                 )
 
+                val fxEntries = listOf(
+                    MenuEntry("App Switcher kholo (recent apps)") { showSwitcher = true },
+                    MenuEntry("Lock screen abhi dikhao") { showLock = true },
+                    MenuEntry("Lock screen unlock ke baad: " + if (FxPrefs.lockScreen) "ON" else "OFF", true) {
+                        FxPrefs.lockScreen = !FxPrefs.lockScreen
+                        prefs.edit().putBoolean("fx_lockscreen", FxPrefs.lockScreen).apply()
+                    },
+                    MenuEntry("StandBy (charging + landscape): " + if (FxPrefs.standBy) "ON" else "OFF", true) {
+                        FxPrefs.standBy = !FxPrefs.standBy
+                        prefs.edit().putBoolean("fx_standby", FxPrefs.standBy).apply()
+                    },
+                    MenuEntry("Awaaz + haptic: " + if (FxPrefs.sounds) "ON" else "OFF", true) {
+                        FxPrefs.sounds = !FxPrefs.sounds
+                        prefs.edit().putBoolean("fx_sounds", FxPrefs.sounds).apply()
+                        if (FxPrefs.sounds) Fx.pop(fxView)
+                    },
+                    MenuEntry("App open/close animation: " + if (FxPrefs.animations) "ON" else "OFF", true) {
+                        FxPrefs.animations = !FxPrefs.animations
+                        prefs.edit().putBoolean("fx_anim", FxPrefs.animations).apply()
+                    },
+                    MenuEntry("Recents ke liye Usage access do") {
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Settings nahi khuli", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
+
                 HomeMenuDialog(
                     sections = listOf(
                         "Home Screen" to homeEntries,
+                        "iPhone Features" to fxEntries,
                         "Widgets" to widgetEntries,
                         "Wallpaper" to wallEntries,
                         "Island aur Calls" to islandEntries,
@@ -1746,6 +1852,95 @@ fun LauncherScreen(
                         }
                     },
                     onCancel = { pendingWall = null }
+                )
+            }
+
+            // ================= iPHONE FEATURES =================
+            // App Switcher: bilkul neeche beech me upar swipe karo
+            if (!editing && !showSwitcher && !showLock) {
+                Box(
+                    Modifier.align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .width(140.dp)
+                        .height(18.dp)
+                        .pointerInput(Unit) {
+                            var total = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { total = 0f },
+                                onDragEnd = {
+                                    if (total < -90f) showSwitcher = true
+                                },
+                                onDragCancel = { total = 0f },
+                                onVerticalDrag = { change, dy ->
+                                    change.consume()
+                                    total += dy
+                                }
+                            )
+                        }
+                )
+            }
+
+            // Page badalne par halka tick
+            var lastTickPage by remember { mutableStateOf(pagerState.currentPage) }
+            LaunchedEffect(pagerState.currentPage) {
+                if (pagerState.currentPage != lastTickPage) {
+                    lastTickPage = pagerState.currentPage
+                    Fx.tap(fxView)
+                }
+            }
+            LaunchedEffect(editing) { if (editing) Fx.pop(fxView) }
+            LaunchedEffect(showControl) { if (showControl) Fx.pop(fxView) }
+            LaunchedEffect(showNotifCenter) { if (showNotifCenter) Fx.pop(fxView) }
+
+            if (showSwitcher) {
+                LaunchedEffect(Unit) { Fx.pop(fxView) }
+                AppSwitcher(
+                    apps = visible,
+                    onOpen = { app ->
+                        showSwitcher = false
+                        launch(app)
+                    },
+                    onClose = { showSwitcher = false }
+                )
+            }
+
+            // StandBy: charging + landscape + 30 sec kuch na chhua
+            val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+            val landscape = cfg.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val overlaysOpen = editing || showHomeMenu || menuApp != null || searching || showControl ||
+                showNotifCenter || showSwitcher || openGroup != null || showLock || pendingWall != null ||
+                showFocus || showCityDialog || showWidgetPicker || showHideManager || folderMenu != null
+            val canStandBy = FxPrefs.standBy && LiveBattery.charging && landscape
+            LaunchedEffect(canStandBy, overlaysOpen) {
+                if (!canStandBy) {
+                    standByOn = false
+                } else if (!overlaysOpen) {
+                    while (true) {
+                        if (!standByOn && System.currentTimeMillis() - Idle.last > 30000L) standByOn = true
+                        delay(2000)
+                    }
+                }
+            }
+            if (standByOn && canStandBy && !overlaysOpen) {
+                StandByOverlay(
+                    media = media,
+                    weather = weather,
+                    onDismiss = {
+                        standByOn = false
+                        Idle.last = System.currentTimeMillis()
+                    }
+                )
+            }
+
+            // Lock Screen: unlock ke baad (ya menu se) dikhta hai
+            if (showLock) {
+                LockScreenOverlay(
+                    wallpaper = wallpaper,
+                    weather = weather,
+                    onUnlock = {
+                        showLock = false
+                        if (FxPrefs.animations) playReturnAnim()
+                    }
                 )
             }
 

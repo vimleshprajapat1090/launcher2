@@ -587,6 +587,13 @@ fun AppActionDialog(
 ) {
     var step by remember { mutableStateOf(0) }
     var newName by remember { mutableStateOf("") }
+    val qaContext = androidx.compose.ui.platform.LocalContext.current
+    val shortcuts by androidx.compose.runtime.produceState(initialValue = emptyList<QuickShortcut>(), app.pkg) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            loadShortcuts(qaContext, app.pkg)
+        }
+    }
+    LaunchedEffect(Unit) { Fx.play(qaContext, Fx.POP, 0.35f) }
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.glass(RoundedCornerShape(28.dp), Color(0x66000000), Color(0xF21C1C1E))
@@ -595,6 +602,16 @@ fun AppActionDialog(
             Text(app.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             Spacer(Modifier.height(8.dp))
             if (step == 0) {
+                shortcuts.forEach { sc ->
+                    MenuItem(sc.label) {
+                        if (startQuickShortcut(qaContext, sc)) onDismiss()
+                    }
+                }
+                if (shortcuts.isNotEmpty()) Spacer(Modifier.height(6.dp))
+                MenuItem("App share karo") {
+                    shareApp(qaContext, app)
+                    onDismiss()
+                }
                 MenuItem("Icons edit karo (khiskane ke liye)", onEdit)
                 MenuItem(if (inDock) "Dock se hatao" else "Dock me daalo", onDock)
                 MenuItem("Folder me daalo") { step = 1 }
