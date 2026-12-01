@@ -219,10 +219,54 @@ fun saveWallpaperBitmap(context: Context, bmp: Bitmap): Boolean {
     }
 }
 
+// Lock screen wallpaper: sirf tab true jab system ne sach me naya wallpaper le liya (id badli).
+// Kai phones (Samsung/Xiaomi/Oppo...) setBitmap ko chupchap ignore kar dete hain — tab false aata hai.
 fun setLockWallpaper(context: Context, bmp: Bitmap): Boolean {
     return try {
         val wm = android.app.WallpaperManager.getInstance(context)
-        wm.setBitmap(bmp, null, true, android.app.WallpaperManager.FLAG_LOCK)
+        if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) return false
+        val before = wm.getWallpaperId(android.app.WallpaperManager.FLAG_LOCK)
+        val r = wm.setBitmap(bmp, null, true, android.app.WallpaperManager.FLAG_LOCK)
+        val after = wm.getWallpaperId(android.app.WallpaperManager.FLAG_LOCK)
+        r > 0 && after > 0 && after != before
+    } catch (e: Exception) {
+        false
+    }
+}
+
+// Fallback: image ko Pictures me save karo, phir system ka "Set as / Wallpaper" chooser kholo.
+fun saveWallpaperToGallery(context: Context, bmp: Bitmap): Uri? {
+    return try {
+        val values = android.content.ContentValues()
+        values.put(
+            android.provider.MediaStore.Images.Media.DISPLAY_NAME,
+            "lock_wallpaper_" + System.currentTimeMillis() + ".jpg"
+        )
+        values.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            values.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/iLauncher")
+        }
+        val uri = context.contentResolver.insert(
+            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
+        ) ?: return null
+        val out = context.contentResolver.openOutputStream(uri) ?: return null
+        out.use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        uri
+    } catch (e: Exception) {
+        null
+    }
+}
+
+fun openWallpaperChooser(context: Context, uri: Uri): Boolean {
+    return try {
+        val i = android.content.Intent(android.content.Intent.ACTION_ATTACH_DATA)
+        i.addCategory(android.content.Intent.CATEGORY_DEFAULT)
+        i.setDataAndType(uri, "image/jpeg")
+        i.putExtra("mimeType", "image/jpeg")
+        i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val chooser = android.content.Intent.createChooser(i, "Wallpaper lagao")
+        chooser.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(chooser)
         true
     } catch (e: Exception) {
         false

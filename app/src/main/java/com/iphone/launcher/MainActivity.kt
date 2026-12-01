@@ -1725,17 +1725,23 @@ fun LauncherScreen(
                     },
                     onApplyLock = { z, x, y ->
                         scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                setLockWallpaper(
-                                    context,
-                                    renderWallpaper(bmp, screenW.toInt(), screenH.toInt(), z, x, y)
-                                )
+                            val rendered = withContext(Dispatchers.IO) {
+                                renderWallpaper(bmp, screenW.toInt(), screenH.toInt(), z, x, y)
                             }
-                            Toast.makeText(
-                                context,
-                                if (ok) "Lock screen wallpaper lag gaya" else "Lock screen wallpaper nahi lag paya",
-                                Toast.LENGTH_LONG
-                            ).show()
+                            val ok = withContext(Dispatchers.IO) { setLockWallpaper(context, rendered) }
+                            if (ok) {
+                                Toast.makeText(context, "Lock screen wallpaper lag gaya", Toast.LENGTH_LONG).show()
+                            } else {
+                                // Phone ne direct set nahi karne diya — system ka chooser kholte hain
+                                val uri = withContext(Dispatchers.IO) { saveWallpaperToGallery(context, rendered) }
+                                val opened = uri != null && openWallpaperChooser(context, uri)
+                                Toast.makeText(
+                                    context,
+                                    if (opened) "Phone direct set nahi karne deta — list me se \"Lock screen\" chuno"
+                                    else "Lock screen wallpaper nahi lag paya",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                             pendingWall = null
                         }
                     },

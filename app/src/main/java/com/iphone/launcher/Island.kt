@@ -70,23 +70,44 @@ class MediaWatcher(private val context: Context) {
     private var started = false
     private val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
     private val cn = ComponentName(context, NotificationListener::class.java)
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    // Saare active sessions (widget / koi bhi music app) — sab pe callback lagta hai,
+    // taaki title baad me aaye tab bhi island dikhe.
+    private var sessions: List<MediaController> = emptyList()
+    private val watched = HashMap<android.media.session.MediaSession.Token, MediaController>()
+
+    private var lastRawArt: android.graphics.Bitmap? = null
+    private var lastArt: ImageBitmap? = null
 
     private val callback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) {
-            refresh()
+            reselect()
         }
 
         override fun onPlaybackStateChanged(state: PlaybackState?) {
-            refresh()
+            reselect()
         }
 
         override fun onSessionDestroyed() {
-            refresh()
+            reselect()
         }
     }
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list ->
-        attach(list)
+        sync(list)
+    }
+
+    // Safety net: kuch apps session late/chupke se active karte hain, to har 3 sec me ek baar recheck.
+    private val poll = object : Runnable {
+        override fun run() {
+            if (!started) return
+            try {
+                sync(msm.getActiveSessions(cn))
+            } catch (e: Exception) {
+            }
+            handler.postDelayed(this, 3000)
+        }
     }
 
     fun start() {
@@ -94,62 +115,120 @@ class MediaWatcher(private val context: Context) {
         try {
             msm.addOnActiveSessionsChangedListener(sessionsListener, cn)
             started = true
-            attach(msm.getActiveSessions(cn))
+            handler.removeCallbacks(poll)
+            handler.postDelayed(poll, 3000)
+            sync(msm.getActiveSessions(cn))
         } catch (e: Exception) {
         }
     }
 
     fun stop() {
+        started = false
+        handler.removeCallbacks(poll)
         try {
             msm.removeOnActiveSessionsChangedListener(sessionsListener)
         } catch (e: Exception) {
         }
-        try {
-            controller?.unregisterCallback(callback)
-        } catch (e: Exception) {
+        for (c in watched.values) {
+            try {
+                c.unregisterCallback(callback)
+            } catch (e: Exception) {
+            }
         }
+        watched.clear()
+        sessions = emptyList()
         controller = null
-        started = false
+    }
+
+    private fun sync(list: List<MediaController>?) {
+        val current = list ?: emptyList()
+        for (c in current) {
+            val t = c.sessionToken
+            if (!watched.containsKey(t)) {
+                try {
+                    c.registerCallback(callback)
+                    watched[t] = c
+                } catch (e: Exception) {
+                }
+            }
+        }
+        val alive = current.map { it.sessionToken }.toSet()
+        val gone = watched.keys.filter { it !in alive }
+        for (t in gone) {
+            try {
+                watched[t]?.unregisterCallback(callback)
+            } catch (e: Exception) {
+            }
+            watched.remove(t)
+        }
+        sessions = current
+        reselect()
     }
 
     private fun hasTitle(c: MediaController): Boolean {
-        val t = c.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
-        return !t.isNullOrBlank()
+        val md = c.metadata ?: return false
+        return !md.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank() ||
+            !md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE).isNullOrBlank()
     }
 
-    private fun attach(list: List<MediaController>?) {
-        val usable = list?.filter { hasTitle(it) } ?: emptyList()
-        val best = usable.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
-            ?: usable.firstOrNull()
-        if (best == null) {
-            try {
-                controller?.unregisterCallback(callback)
-            } catch (e: Exception) {
-            }
-            controller = null
-        } else if (best.sessionToken != controller?.sessionToken) {
-            try {
-                controller?.unregisterCallback(callback)
-            } catch (e: Exception) {
-            }
-            controller = best
-            best.registerCallback(callback)
+    private fun score(c: MediaController): Int {
+        val st = c.playbackState?.state ?: PlaybackState.STATE_NONE
+        val t = hasTitle(c)
+        return when (st) {
+            PlaybackState.STATE_PLAYING -> if (t) 100 else 80
+            PlaybackState.STATE_BUFFERING, PlaybackState.STATE_CONNECTING -> if (t) 90 else 70
+            PlaybackState.STATE_PAUSED -> if (t) 50 else 0
+            else -> if (t) 10 else 0
         }
+    }
+
+    private fun reselect() {
+        var best: MediaController? = null
+        var bestScore = 0
+        for (c in sessions) {
+            val sc = score(c)
+            if (sc > bestScore) {
+                best = c
+                bestScore = sc
+            }
+        }
+        controller = best
         refresh()
+    }
+
+    private fun labelOf(pkg: String): String {
+        return try {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Exception) {
+            "Music"
+        }
     }
 
     private fun refresh() {
         val c = controller
-        val md = c?.metadata
-        val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE)
-        if (c != null && md != null && !title.isNullOrBlank()) {
-            val playing = c.playbackState?.state == PlaybackState.STATE_PLAYING
-            val artist = md.getString(MediaMetadata.METADATA_KEY_ARTIST)
-                ?: md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+        if (c != null) {
+            val md = c.metadata
+            val st = c.playbackState?.state ?: PlaybackState.STATE_NONE
+            val playing = st == PlaybackState.STATE_PLAYING ||
+                st == PlaybackState.STATE_BUFFERING || st == PlaybackState.STATE_CONNECTING
+            val pkg = c.packageName ?: ""
+            val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
+                ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.takeIf { it.isNotBlank() }
+                ?: labelOf(pkg)
+            val artist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }
+                ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)?.takeIf { it.isNotBlank() }
+                ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
                 ?: ""
-            val art = (md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-                ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART))?.asImageBitmap()
-            info = MediaInfo(title, artist, playing, art, c.packageName ?: "")
+            val raw = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            if (raw !== lastRawArt) {
+                lastRawArt = raw
+                lastArt = raw?.asImageBitmap()
+            }
+            val next = MediaInfo(title, artist, playing, lastArt, pkg)
+            if (info != next) info = next
             if (playing) dismissed = false
         } else {
             val last = info
@@ -178,7 +257,7 @@ class MediaWatcher(private val context: Context) {
         if (c != null && state != null &&
             state != PlaybackState.STATE_NONE && state != PlaybackState.STATE_STOPPED
         ) {
-            if (state == PlaybackState.STATE_PLAYING) {
+            if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
                 c.transportControls.pause()
             } else {
                 c.transportControls.play()
