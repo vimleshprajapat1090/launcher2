@@ -26,7 +26,12 @@ import androidx.core.graphics.drawable.toBitmap
 
 data class CallAction(val title: String, val intent: PendingIntent?)
 
-data class CallInfo(val title: String, val text: String, val actions: List<CallAction>)
+data class CallInfo(
+    val title: String,
+    val text: String,
+    val actions: List<CallAction>,
+    val ringing: Boolean = false
+)
 
 class TimerInfo(
     val title: String,
@@ -187,6 +192,7 @@ class NotificationListener : NotificationListenerService() {
         }
         overlay = null
         unregisterAudio()
+        IslandEvents.stop(this)
         IslandState.service = null
         super.onDestroy()
     }
@@ -196,6 +202,7 @@ class NotificationListener : NotificationListenerService() {
             IslandState.media(this).start()
         } catch (e: Exception) {
         }
+        IslandEvents.start(this)
         ensureOverlay()
         update()
     }
@@ -233,6 +240,8 @@ class NotificationListener : NotificationListenerService() {
             IslandState.timer = null
             IslandState.recording = 0L
             IslandState.nav = null
+            IslandEvents.live = null
+            IslandCall.sync(null)
             NotifStore.items.clear()
         }
     }
@@ -297,7 +306,12 @@ class NotificationListener : NotificationListenerService() {
                         text = n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "",
                         actions = (n.actions ?: emptyArray()).map {
                             CallAction(it.title?.toString() ?: "", it.actionIntent)
-                        }
+                        },
+                        ringing = n.fullScreenIntent != null ||
+                            (n.actions ?: emptyArray()).any {
+                                val at = (it.title?.toString() ?: "").lowercase()
+                                at.contains("answer") || at.contains("accept")
+                            }
                     )
                 }
         } catch (e: Exception) {
@@ -370,9 +384,42 @@ class NotificationListener : NotificationListenerService() {
             null
         }
 
+        val liveInfo: LiveInfo? = if (info != null) {
+            null
+        } else {
+            try {
+                activeNotifications?.firstOrNull { isLiveActivity(it) }?.let { sbn ->
+                    val nn = sbn.notification
+                    val max = nn.extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+                    val cur = nn.extras.getInt(Notification.EXTRA_PROGRESS, 0)
+                    val indet = nn.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+                    val title = nn.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+                    val text = (nn.extras.getCharSequence(Notification.EXTRA_TEXT)
+                        ?: nn.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))?.toString() ?: ""
+                    if (title.isBlank() && text.isBlank()) {
+                        null
+                    } else {
+                        LiveInfo(
+                            key = sbn.key,
+                            pkg = sbn.packageName,
+                            title = title,
+                            text = text,
+                            progress = if (max > 0 && !indet) (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f) else -1f,
+                            intent = nn.contentIntent,
+                            icon = iconFor(sbn.packageName)
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                null
+            }
+        }
+
         val list = buildNotifList()
 
         handler.post {
+            IslandCall.sync(info)
+            IslandEvents.live = liveInfo
             IslandState.call = info
             IslandState.badges = counts
             IslandState.timer = timerInfo
@@ -399,6 +446,30 @@ class NotificationListener : NotificationListenerService() {
             val bySystem = p.contains("systemui") &&
                 (ch.contains("record") || t.contains("screen record") || t.contains("recording screen"))
             byApp || bySystem
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private val liveApps = setOf(
+        "com.application.zomato", "in.swiggy.android", "com.ubercab", "com.olacabs.customer",
+        "com.rapido.passenger", "com.dunzo.user", "com.zeptoconsumerapp", "com.grofers.customerapp",
+        "com.grabtaxi.passenger", "com.bigbasket.mobileapp"
+    )
+
+    // Delivery / cab / download jaisi chalti cheezein (progress wali ya jaane-pehchane apps)
+    private fun isLiveActivity(sbn: StatusBarNotification): Boolean {
+        return try {
+            val n = sbn.notification
+            if (!sbn.isOngoing) return false
+            if (sbn.packageName == packageName) return false
+            if (isCallNotification(sbn) || isScreenRecord(sbn) || isNavigation(sbn)) return false
+            val cat = n.category
+            if (cat == Notification.CATEGORY_TRANSPORT || cat == Notification.CATEGORY_CALL) return false
+            if (n.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) return false
+            val max = n.extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+            val indet = n.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+            (max > 0 && !indet) || sbn.packageName in liveApps
         } catch (e: Exception) {
             false
         }

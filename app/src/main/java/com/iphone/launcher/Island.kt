@@ -11,22 +11,40 @@ import android.os.Build
 import android.telecom.TelecomManager
 import android.view.KeyEvent
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,22 +52,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -323,6 +348,47 @@ class MediaWatcher(private val context: Context) {
 }
 
 @Composable
+fun rememberNowTick(periodMs: Long = 500L): Long {
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(periodMs) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(periodMs)
+        }
+    }
+    return now
+}
+
+fun timerMs(t: TimerInfo, now: Long): Long = if (t.countDown) t.whenMs - now else now - t.whenMs
+
+fun timerFraction(t: TimerInfo, ms: Long): Float {
+    return if (t.countDown) {
+        (ms.toFloat() / TimerTotals.total(t.whenMs).toFloat()).coerceIn(0f, 1f)
+    } else {
+        ((ms / 1000L) % 60L).toFloat() / 60f
+    }
+}
+
+fun DrawScope.drawRingArc(color: Color, frac: Float, stroke: Float, track: Color = Color(0x33FFFFFF)) {
+    val inset = stroke / 2f
+    val sz = Size(size.width - stroke, size.height - stroke)
+    drawArc(track, 0f, 360f, false, Offset(inset, inset), sz, style = Stroke(stroke))
+    if (frac > 0.005f) {
+        drawArc(
+            color, -90f, 360f * frac.coerceAtMost(1f), false, Offset(inset, inset), sz,
+            style = Stroke(stroke, cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+fun rememberCallTime(): String {
+    val now = rememberNowTick(1000L)
+    val s = IslandCall.startMs
+    return if (s > 0L) fmtDur(now - s) else ""
+}
+
+@Composable
 fun DynamicIsland(
     media: MediaWatcher,
     call: CallInfo?,
@@ -332,145 +398,373 @@ fun DynamicIsland(
     showIdle: Boolean = true,
     timer: TimerInfo? = null
 ) {
+    val ctx = LocalContext.current
     val info = if (media.dismissed) null else media.info
     var expanded by remember { mutableStateOf(false) }
     val dragSum = remember { floatArrayOf(0f) }
+    val lastSec = remember { intArrayOf(1) }
     val recStart = IslandState.recording
     val nav = IslandState.nav
+    val live = IslandEvents.live
+    val event = IslandEvents.current
+    val ringing = call != null && IslandCall.isRinging(call)
+    val hiddenCall = call != null && IslandCall.hidden && !IslandCall.peek
+
+    // 2 call, 8 event, 3 toast, 9 upar chhupa hua call, 5 recording, 4 timer, 6 nav, 7 live, 1 music
     val mode = when {
-        call != null -> 2
+        call != null && ringing && !hiddenCall -> 2
+        event != null -> 8
         toast != null -> 3
+        hiddenCall -> 9
+        call != null -> 2
         recStart > 0L -> 5
         timer != null -> 4
         nav != null -> 6
+        live != null -> 7
         info != null -> 1
         else -> 0
     }
     if (mode == 0 && !showIdle) return
 
-    LaunchedEffect(expanded) {
+    val callBig = mode == 2 && (ringing || expanded || IslandCall.peek)
+    val big = when (mode) {
+        2 -> callBig
+        1, 4, 7 -> expanded
+        else -> false
+    }
+
+    LaunchedEffect(mode) { expanded = false }
+    LaunchedEffect(expanded, mode) {
         if (expanded) {
-            delay(5000)
+            delay(if (mode == 2) 8000L else 5000L)
             expanded = false
         }
     }
+    LaunchedEffect(IslandCall.peek, IslandCall.touchStamp) {
+        if (IslandCall.peek) {
+            delay(7000L)
+            IslandCall.peek = false
+        }
+    }
 
-    val targetW = when (mode) {
-        2 -> 320.dp
+    val pulse = remember { Animatable(1f) }
+    LaunchedEffect(toast?.key, event?.stamp) {
+        if (toast != null || event != null) {
+            pulse.snapTo(0.9f)
+            pulse.animateTo(1f, spring(0.38f, 420f))
+        }
+    }
+
+    val targetW: Dp = when (mode) {
+        1 -> if (expanded) 320.dp else 200.dp
+        2 -> if (callBig) 340.dp else 214.dp
         3 -> 320.dp
-        4 -> 200.dp
+        4 -> if (expanded) 330.dp else 200.dp
         5 -> 168.dp
         6 -> 230.dp
-        1 -> if (expanded) 320.dp else 200.dp
+        7 -> if (expanded) 330.dp else 214.dp
+        8 -> 216.dp
+        9 -> 64.dp
         else -> 112.dp
     }
-    val targetH = when (mode) {
-        2 -> 128.dp
+    val targetH: Dp = when (mode) {
+        1 -> if (expanded) 124.dp else 36.dp
+        2 -> if (callBig) 132.dp else 36.dp
         3 -> 88.dp
-        4 -> 36.dp
+        4 -> if (expanded) 118.dp else 36.dp
         5 -> 34.dp
         6 -> 36.dp
-        1 -> if (expanded) 124.dp else 36.dp
+        7 -> if (expanded) 120.dp else 36.dp
+        8 -> 38.dp
+        9 -> 9.dp
         else -> 32.dp
     }
-    val w by animateDpAsState(targetW, label = "islandW")
-    val h by animateDpAsState(targetH, label = "islandH")
-    val radius = if (h > 60.dp) 36.dp else 20.dp
 
-    Box(
-        Modifier.width(w)
-            .height(h)
-            .clip(RoundedCornerShape(radius))
-            .background(Color.Black)
-            .pointerInput(mode, expanded) {
-                detectVerticalDragGestures(
-                    onDragStart = { dragSum[0] = 0f },
-                    onDragEnd = {
-                        val d = dragSum[0]
-                        if (d < -30f) {
-                            if (mode == 1) {
-                                if (expanded) expanded = false else media.dismiss()
-                            } else if (mode == 3) {
-                                IslandState.toast = null
-                            }
-                        } else if (d > 30f) {
-                            if (mode == 1) expanded = true
-                        }
-                        dragSum[0] = 0f
-                    },
-                    onVerticalDrag = { _, dy -> dragSum[0] += dy }
-                )
+    // Size ek spring se badhti hai (halka bounce, jaise iPhone), chhupe hue tab ke liye bada touch area alag
+    val w by animateDpAsState(targetW, spring<Dp>(0.62f, 380f), label = "islandW")
+    val h by animateDpAsState(targetH, spring<Dp>(0.62f, 380f), label = "islandH")
+    val ow by animateDpAsState(if (mode == 9) 124.dp else targetW, spring<Dp>(0.62f, 380f), label = "islandOW")
+    val oh by animateDpAsState(if (mode == 9) 34.dp else targetH, spring<Dp>(0.62f, 380f), label = "islandOH")
+    val pw = minOf(w, ow).coerceAtLeast(0.dp)
+    val ph = minOf(h, oh).coerceAtLeast(0.dp)
+    val radius = minOf(ph / 2, 36.dp)
+
+    // Do cheezein ek saath chal rahi hon to chhota gola (iPhone ki tarah) side me aata hai
+    val present = ArrayList<Int>()
+    if (call != null) present.add(2)
+    if (recStart > 0L) present.add(5)
+    if (timer != null) present.add(4)
+    if (nav != null) present.add(6)
+    if (live != null) present.add(7)
+    if (info != null) present.add(1)
+    val canSplit = !big && (mode == 1 || mode == 2 || mode == 4 || mode == 5 || mode == 6 || mode == 7)
+    val myIdx = present.indexOf(mode)
+    val secondary: Int? = if (canSplit && myIdx >= 0 && myIdx + 1 < present.size) present[myIdx + 1] else null
+    if (secondary != null) lastSec[0] = secondary
+    val side by animateDpAsState(if (secondary != null) 44.dp else 0.dp, spring<Dp>(0.7f, 400f), label = "islandSide")
+
+    val sendIntent: (android.app.PendingIntent?) -> Unit = { pi ->
+        try {
+            pi?.send()
+        } catch (e: Exception) {
+        }
+    }
+
+    val onTap: () -> Unit = {
+        when (mode) {
+            0 -> if (!hasAccess) onNeedAccess()
+            1 -> expanded = !expanded
+            2 -> {
+                IslandCall.touch()
+                if (!ringing && !IslandCall.peek) expanded = !expanded
             }
-            .clickable {
-                if (mode == 0) {
-                    if (!hasAccess) onNeedAccess()
-                } else if (mode == 1) {
-                    expanded = !expanded
-                } else if (mode == 3 && toast != null) {
-                    try {
-                        toast.intent?.send()
-                    } catch (e: Exception) {
-                    }
-                    IslandState.toast = null
-                } else if (mode == 6 && nav != null) {
-                    try {
-                        nav.intent?.send()
-                    } catch (e: Exception) {
-                    }
-                } else if (mode == 4 && timer != null) {
-                    try {
-                        timer.intent?.send()
-                    } catch (e: Exception) {
+            3 -> {
+                sendIntent(toast?.intent)
+                IslandState.toast = null
+            }
+            4 -> {
+                if (expanded) {
+                    sendIntent(timer?.intent)
+                    expanded = false
+                } else {
+                    expanded = true
+                }
+            }
+            6 -> sendIntent(nav?.intent)
+            7 -> {
+                if (expanded) {
+                    sendIntent(live?.intent)
+                    expanded = false
+                } else {
+                    expanded = true
+                }
+            }
+            8 -> IslandEvents.current = null
+            9 -> {
+                IslandCall.peek = true
+                IslandCall.touch()
+            }
+            else -> {}
+        }
+        Unit
+    }
+
+    // dir: -1 = upar swipe, +1 = neeche swipe
+    val onSwipe: (Int) -> Unit = { dir ->
+        if (dir < 0) {
+            when (mode) {
+                1 -> if (expanded) expanded = false else media.dismiss()
+                2 -> {
+                    if (IslandCall.peek) {
+                        IslandCall.peek = false
+                    } else if (expanded && !ringing) {
+                        expanded = false
+                    } else {
+                        IslandCall.hidden = true
+                        IslandCall.peek = false
                     }
                 }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        if (mode == 1 && info != null) {
-            if (expanded) ExpandedMusic(info, media) else CompactMusic(info)
-        } else if (mode == 2 && call != null) {
-            CallContent(call)
-        } else if (mode == 3 && toast != null) {
-            ToastContent(toast)
-        } else if (mode == 5) {
-            RecordingContent(recStart)
-        } else if (mode == 4 && timer != null) {
-            TimerContent(timer)
-        } else if (mode == 6 && nav != null) {
-            NavContent(nav)
+                3 -> IslandState.toast = null
+                4, 7 -> if (expanded) expanded = false
+                8 -> IslandEvents.current = null
+                else -> {}
+            }
+        } else {
+            when (mode) {
+                1, 4, 7 -> expanded = true
+                2 -> if (!ringing) expanded = true
+                9 -> {
+                    IslandCall.peek = true
+                    IslandCall.touch()
+                }
+                else -> {}
+            }
+        }
+        Unit
+    }
+
+    val onLong: () -> Unit = {
+        if (mode == 0 && showIdle) SiriGlow.trigger(ctx)
+        Unit
+    }
+
+    val tapRef by rememberUpdatedState(onTap)
+    val swipeRef by rememberUpdatedState(onSwipe)
+    val longRef by rememberUpdatedState(onLong)
+
+    Row(verticalAlignment = Alignment.Top) {
+        Spacer(Modifier.width(side))
+        Box(
+            Modifier.width(ow).height(oh)
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { dragSum[0] = 0f },
+                        onDragEnd = {
+                            val d = dragSum[0]
+                            dragSum[0] = 0f
+                            if (d < -30f) swipeRef(-1) else if (d > 30f) swipeRef(1)
+                        },
+                        onDragCancel = { dragSum[0] = 0f },
+                        onVerticalDrag = { _, dy -> dragSum[0] += dy }
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onLongPress = { longRef() },
+                        onTap = { tapRef() }
+                    )
+                },
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Box(
+                Modifier.width(pw).height(ph)
+                    .graphicsLayer {
+                        scaleX = pulse.value
+                        scaleY = pulse.value
+                    }
+                    .clip(RoundedCornerShape(radius))
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                // Content hamesha final size par bichha rehta hai; island badhte waqt wo andar se khulta dikhta hai
+                Box(Modifier.requiredSize(targetW, targetH)) {
+                    Crossfade(
+                        targetState = mode * 10 + (if (big) 1 else 0),
+                        modifier = Modifier.fillMaxSize(),
+                        animationSpec = tween(220),
+                        label = "islandContent"
+                    ) { key ->
+                        val m = key / 10
+                        val b = key % 10 == 1
+                        when (m) {
+                            1 -> if (info != null) {
+                                if (b) ExpandedMusic(info, media) else CompactMusic(info)
+                            }
+                            2 -> if (call != null) {
+                                if (b) CallBig(call, ringing) else CallCompact(call)
+                            }
+                            3 -> if (toast != null) ToastContent(toast)
+                            4 -> if (timer != null) {
+                                if (b) TimerBig(timer) else TimerContent(timer)
+                            }
+                            5 -> RecordingContent(recStart)
+                            6 -> if (nav != null) NavContent(nav)
+                            7 -> if (live != null) {
+                                if (b) LiveBig(live) else LiveCompact(live)
+                            }
+                            8 -> if (event != null) EventContent(event)
+                            9 -> TabContent()
+                            else -> {}
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.width(side).height(36.dp)) {
+            AnimatedVisibility(
+                visible = secondary != null,
+                modifier = Modifier.padding(start = 8.dp),
+                enter = scaleIn(spring(0.55f, 380f)) + fadeIn(tween(160)),
+                exit = scaleOut(tween(160)) + fadeOut(tween(160))
+            ) {
+                SplitBubble(lastSec[0], info, timer, nav, live)
+            }
         }
     }
 }
 
 @Composable
-fun TimerContent(t: TimerInfo) {
-    var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(t.whenMs) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(500L)
+fun SplitBubble(kind: Int, info: MediaInfo?, timer: TimerInfo?, nav: NavInfo?, live: LiveInfo?) {
+    Box(
+        Modifier.size(36.dp).clip(CircleShape).background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        when (kind) {
+            1 -> if (info != null) {
+                if (info.art != null) ArtImage(info, 24) else EqBars(info.playing, Color(0xFFFF9F0A))
+            }
+            2 -> Canvas(Modifier.size(18.dp)) { iconPhone(Color(0xFF30D158)) }
+            4 -> if (timer != null) TimerRing(timer, 22)
+            5 -> RecDot()
+            6 -> if (nav != null && nav.icon != null) {
+                Image(
+                    bitmap = nav.icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp).clip(RoundedCornerShape(7.dp))
+                )
+            }
+            7 -> if (live != null) LiveIcon(live, 26)
+            else -> {}
         }
     }
-    val ms = if (t.countDown) t.whenMs - now else now - t.whenMs
-    val total = (ms / 1000L).coerceAtLeast(0L)
-    val h = total / 3600L
-    val m = (total % 3600L) / 60L
-    val s = total % 60L
-    val label = if (h > 0L) {
-        String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s)
-    } else {
-        String.format(java.util.Locale.US, "%02d:%02d", m, s)
+}
+
+@Composable
+fun RecDot() {
+    val inf = rememberInfiniteTransition(label = "recdot")
+    val a by inf.animateFloat(
+        0.3f, 1f,
+        infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "recdotA"
+    )
+    Box(
+        Modifier.size(12.dp).graphicsLayer { alpha = a }.clip(CircleShape).background(Color(0xFFFF3B30))
+    )
+}
+
+@Composable
+fun TimerRing(t: TimerInfo, sizeDp: Int) {
+    val now = rememberNowTick(1000L)
+    val frac = timerFraction(t, timerMs(t, now))
+    Canvas(Modifier.size(sizeDp.dp)) { drawRingArc(Color(0xFFFF9F0A), frac, 4f) }
+}
+
+@Composable
+fun TabContent() {
+    val inf = rememberInfiniteTransition(label = "tab")
+    val a by inf.animateFloat(
+        0.35f, 1f,
+        infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "tabA"
+    )
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.width(26.dp).height(3.dp)
+                .graphicsLayer { alpha = a }
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color(0xFF30D158))
+        )
     }
+}
+
+@Composable
+fun RingGlow() {
+    val inf = rememberInfiniteTransition(label = "ringglow")
+    val a by inf.animateFloat(
+        0.1f, 0.9f,
+        infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "ringglowA"
+    )
+    Canvas(Modifier.fillMaxSize()) {
+        drawRoundRect(
+            Color(0xFF30D158),
+            Offset(2f, 2f),
+            Size(size.width - 4f, size.height - 4f),
+            CornerRadius(36.dp.toPx()),
+            style = Stroke(4f),
+            alpha = a
+        )
+    }
+}
+
+@Composable
+fun TimerContent(t: TimerInfo) {
+    val now = rememberNowTick(500L)
+    val ms = timerMs(t, now)
+    val frac = timerFraction(t, ms)
     val orange = Color(0xFFFF9F0A)
     Row(
         Modifier.fillMaxSize().padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Canvas(Modifier.size(20.dp)) {
-            drawCircle(orange, radius = size.minDimension / 2f - 2f, style = Stroke(width = 3f))
-            drawLine(orange, center, Offset(center.x, center.y - size.height * 0.3f), strokeWidth = 3f)
-            drawLine(orange, center, Offset(center.x + size.width * 0.22f, center.y), strokeWidth = 3f)
-        }
+        Canvas(Modifier.size(20.dp)) { drawRingArc(orange, frac, 4f) }
         Text(
             t.title,
             color = Color.White,
@@ -479,7 +773,260 @@ fun TimerContent(t: TimerInfo) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
         )
-        Text(label, color = orange, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(fmtDur(ms), color = orange, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun TimerBig(t: TimerInfo) {
+    val now = rememberNowTick(500L)
+    val ms = timerMs(t, now)
+    val frac = timerFraction(t, ms)
+    val orange = Color(0xFFFF9F0A)
+    Row(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column {
+            Text(
+                t.title,
+                color = Color(0xFF8E8E93),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(fmtDur(ms), color = orange, fontSize = 36.sp, fontWeight = FontWeight.Light)
+            Text("Tap karke app kholo", color = Color(0xFF636366), fontSize = 11.sp)
+        }
+        Canvas(Modifier.size(64.dp)) { drawRingArc(orange, frac, 9f) }
+    }
+}
+
+@Composable
+fun LiveIcon(l: LiveInfo, sizeDp: Int) {
+    Box(Modifier.size(sizeDp.dp), contentAlignment = Alignment.Center) {
+        if (l.icon != null) {
+            Image(
+                bitmap = l.icon,
+                contentDescription = null,
+                modifier = Modifier.size((sizeDp - 6).dp).clip(RoundedCornerShape(7.dp))
+            )
+        } else {
+            Box(Modifier.size((sizeDp - 6).dp).clip(RoundedCornerShape(7.dp)).background(Color(0xFF3A3A3C)))
+        }
+        if (l.progress >= 0f) {
+            Canvas(Modifier.fillMaxSize()) { drawRingArc(Color(0xFF30D158), l.progress, 3f) }
+        }
+    }
+}
+
+@Composable
+fun LiveCompact(l: LiveInfo) {
+    Row(
+        Modifier.fillMaxSize().padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        LiveIcon(l, 26)
+        Text(
+            if (l.title.isNotBlank()) l.title else l.text,
+            color = Color.White,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+        )
+        if (l.progress >= 0f) {
+            Text(
+                (l.progress * 100f).toInt().toString() + "%",
+                color = Color(0xFF30D158),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+        } else {
+            EqBars(true, Color(0xFF30D158))
+        }
+    }
+}
+
+@Composable
+fun LiveBig(l: LiveInfo) {
+    Column(
+        Modifier.fillMaxSize().padding(14.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LiveIcon(l, 46)
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(
+                    l.title,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    l.text,
+                    color = Color(0xFF8E8E93),
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (l.progress >= 0f) {
+            Box(
+                Modifier.fillMaxWidth().height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color(0x33FFFFFF))
+            ) {
+                Box(
+                    Modifier.fillMaxWidth(l.progress.coerceIn(0.03f, 1f)).fillMaxHeight()
+                        .background(Color(0xFF30D158))
+                )
+            }
+        } else {
+            Text("Tap karke app kholo", color = Color(0xFF636366), fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+fun CompactMusic(info: MediaInfo) {
+    Row(
+        Modifier.fillMaxSize().padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ArtImage(info, 24)
+        Text(
+            info.title,
+            color = Color.White,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+        )
+        EqBars(info.playing, if (info.playing) Color(0xFFFF9F0A) else Color(0xFF8E8E93))
+    }
+}
+
+@Composable
+fun CallCompact(call: CallInfo) {
+    val dur = rememberCallTime()
+    val green = Color(0xFF30D158)
+    Row(
+        Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Canvas(Modifier.size(18.dp)) { iconPhone(green) }
+        Text(
+            call.title,
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+        )
+        if (dur.isNotEmpty()) {
+            Text(dur, color = green, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        EqBars(true, green, Modifier.padding(start = 6.dp).size(width = 14.dp, height = 12.dp))
+    }
+}
+
+@Composable
+fun CallPill(color: Color, label: String, icon: Int, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(color).clickable { onClick() }
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != 0) {
+            Canvas(Modifier.size(16.dp)) {
+                rotate(if (icon == 2) -135f else 0f, center) { iconPhone(Color.White) }
+            }
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+fun CallBig(call: CallInfo, ringing: Boolean) {
+    val ctx = LocalContext.current
+    val dur = rememberCallTime()
+    val green = Color(0xFF30D158)
+    val red = Color(0xFFFF3B30)
+    val initial = call.title.trim().firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "#"
+    Box(Modifier.fillMaxSize()) {
+        if (ringing) RingGlow()
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(Color(0xFF3A3A3C)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(initial, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(
+                        call.title,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        if (ringing) {
+                            if (call.text.isNotBlank()) call.text else "Incoming call"
+                        } else {
+                            if (dur.isNotEmpty()) dur else "Connecting..."
+                        },
+                        color = if (ringing) Color(0xFF8E8E93) else green,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!ringing) EqBars(true, green)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                if (call.actions.isEmpty()) {
+                    if (ringing) {
+                        CallPill(red, "Decline", 1) { endCall(ctx) }
+                        CallPill(green, "Answer", 2) { answerCall(ctx) }
+                    } else {
+                        CallPill(red, "End call", 1) { endCall(ctx) }
+                    }
+                } else {
+                    call.actions.take(3).forEach { a ->
+                        val t = a.title.lowercase()
+                        val bad = t.contains("decline") || t.contains("reject") || t.contains("hang") ||
+                            t.contains("end") || t.contains("disconnect") || t.contains("cut")
+                        val good = t.contains("answer") || t.contains("accept")
+                        CallPill(if (bad) red else green, a.title, if (bad) 1 else if (good) 2 else 0) {
+                            try {
+                                a.intent?.send()
+                            } catch (e: Exception) {
+                            }
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                Box(
+                    Modifier.width(36.dp).height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color(0x44FFFFFF))
+                )
+            }
+        }
     }
 }
 
@@ -512,30 +1059,6 @@ fun ToastContent(t: ToastInfo) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-        }
-    }
-}
-
-@Composable
-fun CompactMusic(info: MediaInfo) {
-    Row(
-        Modifier.fillMaxSize().padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ArtImage(info, 24)
-        Text(
-            info.title,
-            color = Color.White,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
-        )
-        Row(verticalAlignment = Alignment.Bottom) {
-            val bar = if (info.playing) Color(0xFFFF9F0A) else Color(0xFF8E8E93)
-            Box(Modifier.padding(horizontal = 1.dp).width(3.dp).height(8.dp).background(bar))
-            Box(Modifier.padding(horizontal = 1.dp).width(3.dp).height(14.dp).background(bar))
-            Box(Modifier.padding(horizontal = 1.dp).width(3.dp).height(10.dp).background(bar))
         }
     }
 }
@@ -634,76 +1157,6 @@ fun PlayerIcon(kind: Int, onClick: () -> Unit) {
                     close()
                 }
                 drawPath(p, Color.White)
-            }
-        }
-    }
-}
-
-@Composable
-fun CallContent(call: CallInfo) {
-    Column(
-        Modifier.fillMaxSize().padding(14.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column {
-            Text("Call", color = Color(0xFF8E8E93), fontSize = 11.sp)
-            Text(
-                call.title,
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (call.text.isNotBlank()) {
-                Text(
-                    call.text,
-                    color = Color(0xFF8E8E93),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        val ctx = LocalContext.current
-        if (call.actions.isEmpty()) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                Box(
-                    Modifier.clip(RoundedCornerShape(50))
-                        .background(Color(0xFF30D158))
-                        .clickable { answerCall(ctx) }
-                        .padding(horizontal = 22.dp, vertical = 8.dp)
-                ) {
-                    Text("Answer", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-                Box(
-                    Modifier.clip(RoundedCornerShape(50))
-                        .background(Color(0xFFFF3B30))
-                        .clickable { endCall(ctx) }
-                        .padding(horizontal = 22.dp, vertical = 8.dp)
-                ) {
-                    Text("End", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            call.actions.take(3).forEach { a ->
-                val t = a.title.lowercase()
-                val bad = t.contains("decline") || t.contains("reject") || t.contains("hang") ||
-                    t.contains("end") || t.contains("disconnect") || t.contains("cut")
-                Box(
-                    Modifier.clip(RoundedCornerShape(50))
-                        .background(if (bad) Color(0xFFFF3B30) else Color(0xFF30D158))
-                        .clickable {
-                            try {
-                                a.intent?.send()
-                            } catch (e: Exception) {
-                            }
-                        }
-                        .padding(horizontal = 18.dp, vertical = 6.dp)
-                ) {
-                    Text(a.title, color = Color.White, fontSize = 13.sp)
-                }
             }
         }
     }

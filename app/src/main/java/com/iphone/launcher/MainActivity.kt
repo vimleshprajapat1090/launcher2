@@ -1914,6 +1914,8 @@ fun LauncherScreen(
                 )
             }
 
+            SiriGlowLayer()
+
             DragOverlay(ctrl, iconSize)
           }
         }

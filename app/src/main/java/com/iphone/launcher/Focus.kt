@@ -115,6 +115,11 @@ object FocusStore {
         } catch (e: Exception) {
         }
         Toast.makeText(ctx, "Focus: " + focusLabel(), Toast.LENGTH_SHORT).show()
+        if (m == "none") {
+            IslandEvents.post(IslandEvents.FOCUS_OFF, "Focus", "Off")
+        } else {
+            IslandEvents.post(IslandEvents.FOCUS_ON, focusLabel(), "On")
+        }
     }
 
     fun toggleWorkApp(ctx: Context, pkg: String) {

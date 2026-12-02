@@ -105,7 +105,11 @@ val WIDGET_CATALOG = listOf(
     "music" to "Music",
     "week" to "Week (hafta ek nazar me)",
     "memory" to "RAM (memory)",
-    "stack" to "Smart Stack (swipe karke badlo)"
+    "stack" to "Smart Stack (swipe karke badlo)",
+    "rings" to "Rings (Battery, Storage, RAM)",
+    "batteries" to "Batteries (3 gol, chaudi)",
+    "stocks" to "Stocks (Nifty, Sensex, Bitcoin)",
+    "photos" to "Photo (apni tasveer)"
 )
 
 // ---------------------------------------------------------------
@@ -115,9 +119,9 @@ val WIDGET_CATALOG = listOf(
 // Widgets ek dusre ke upar nahi baithte.
 // ---------------------------------------------------------------
 
-fun isLargeWidget(id: String): Boolean = id == "calendar" || id == "notes"
+fun isLargeWidget(id: String): Boolean = id == "calendar" || id == "notes" || id == "photos"
 
-fun isWideWidget(id: String): Boolean = id == "week"
+fun isWideWidget(id: String): Boolean = id == "week" || id == "batteries" || id == "stocks"
 
 // page: 0 = Today, 1.. = home pages. x, y, w, h dp me.
 class WPlace(val page: Int, val x: Float, val y: Float, val w: Float, val h: Float)
@@ -908,6 +912,10 @@ fun WidgetBody(
         "storage" -> StorageBody()
         "week" -> WeekBody()
         "memory" -> MemoryBody()
+        "rings" -> RingsBody(battery)
+        "batteries" -> BatteriesBody(battery)
+        "stocks" -> StocksBody()
+        "photos" -> PhotosBody()
         "notes" -> {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Text("NOTES", color = Color(0xFFFFD60A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
