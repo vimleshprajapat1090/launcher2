@@ -5,7 +5,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -81,9 +83,18 @@ object IslandEvents {
     const val FOCUS_ON = 5
     const val FOCUS_OFF = 6
     const val CALL_END = 7
+    const val UNLOCK = 8
+    const val BT = 9
 
     var current by mutableStateOf<IslandEvent?>(null)
     var live by mutableStateOf<LiveInfo?>(null)
+    var micOn by mutableStateOf(false)
+    var camOn by mutableStateOf(false)
+
+    private val btLast = HashMap<String, Long>()
+    private var camCb: CameraManager.AvailabilityCallback? = null
+    private var micCb: AudioManager.AudioRecordingCallback? = null
+    private val camBusy = HashSet<String>()
 
     private val handler = Handler(Looper.getMainLooper())
     private var clearTask: Runnable? = null
@@ -108,8 +119,9 @@ object IslandEvents {
         val app = ctx.applicationContext
         val r = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) {
+                if (i == null) return
                 try {
-                    when (i?.action) {
+                    when (i.action) {
                         AudioManager.RINGER_MODE_CHANGED_ACTION -> {
                             val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                             when (am.ringerMode) {
@@ -122,6 +134,30 @@ object IslandEvents {
                             val on = i.getBooleanExtra("state", false)
                             if (on) post(PLANE_ON, "Airplane", "Mode on") else post(PLANE_OFF, "Airplane", "Mode off")
                         }
+                        Intent.ACTION_USER_PRESENT -> post(UNLOCK, "Unlocked", "", 1600L)
+                        "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED" -> {
+                            val lvl = i.getIntExtra("android.bluetooth.device.extra.BATTERY_LEVEL", -1)
+                            if (lvl in 0..100) {
+                                var name = "Earbuds"
+                                var addr = "x"
+                                try {
+                                    val d = i.getParcelableExtra<android.bluetooth.BluetoothDevice>(
+                                        android.bluetooth.BluetoothDevice.EXTRA_DEVICE
+                                    )
+                                    if (d != null) {
+                                        addr = d.address ?: "x"
+                                        name = d.name ?: "Earbuds"
+                                    }
+                                } catch (e: Exception) {
+                                }
+                                val now = System.currentTimeMillis()
+                                val last = btLast[addr] ?: 0L
+                                if (now - last > 60_000L) {
+                                    btLast[addr] = now
+                                    post(BT, name, lvl.toString() + "%", 3200L)
+                                }
+                            }
+                        }
                     }
                 } catch (e: Exception) {
                 }
@@ -130,15 +166,74 @@ object IslandEvents {
         val f = IntentFilter()
         f.addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
         f.addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+        f.addAction(Intent.ACTION_USER_PRESENT)
+        f.addAction("android.bluetooth.device.action.BATTERY_LEVEL_CHANGED")
         try {
             ContextCompat.registerReceiver(app, r, f, ContextCompat.RECEIVER_NOT_EXPORTED)
             receiver = r
         } catch (e: Exception) {
             receiver = null
         }
+        startPrivacy(app)
+    }
+
+    // Privacy dots: camera (hara) aur mic (narangi) use ho raha ho to chhota dot
+    private fun startPrivacy(app: Context) {
+        val main = Handler(Looper.getMainLooper())
+        try {
+            val cm = app.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val cb = object : CameraManager.AvailabilityCallback() {
+                override fun onCameraUnavailable(cameraId: String) {
+                    camBusy.add(cameraId)
+                    camOn = camBusy.isNotEmpty()
+                }
+
+                override fun onCameraAvailable(cameraId: String) {
+                    camBusy.remove(cameraId)
+                    camOn = camBusy.isNotEmpty()
+                }
+            }
+            cm.registerAvailabilityCallback(cb, main)
+            camCb = cb
+        } catch (e: Exception) {
+        }
+        try {
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val cb = object : AudioManager.AudioRecordingCallback() {
+                override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
+                    micOn = configs != null && configs.isNotEmpty()
+                }
+            }
+            am.registerAudioRecordingCallback(cb, main)
+            micCb = cb
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun stopPrivacy(app: Context) {
+        try {
+            val c = camCb
+            if (c != null) {
+                (app.getSystemService(Context.CAMERA_SERVICE) as CameraManager).unregisterAvailabilityCallback(c)
+            }
+        } catch (e: Exception) {
+        }
+        try {
+            val c = micCb
+            if (c != null) {
+                (app.getSystemService(Context.AUDIO_SERVICE) as AudioManager).unregisterAudioRecordingCallback(c)
+            }
+        } catch (e: Exception) {
+        }
+        camCb = null
+        micCb = null
+        camBusy.clear()
+        camOn = false
+        micOn = false
     }
 
     fun stop(ctx: Context) {
+        stopPrivacy(ctx.applicationContext)
         val r = receiver ?: return
         try {
             ctx.applicationContext.unregisterReceiver(r)
@@ -284,6 +379,33 @@ fun DrawScope.iconPlane(color: Color) {
     }
 }
 
+fun DrawScope.iconLock(color: Color, open: Float) {
+    val w = size.width
+    val h = size.height
+    drawRoundRect(color, Offset(w * 0.2f, h * 0.45f), Size(w * 0.6f, h * 0.45f), CornerRadius(w * 0.1f))
+    rotate(-28f * open, Offset(w * 0.32f, h * 0.45f)) {
+        translate(0f, -h * 0.1f * open) {
+            drawArc(
+                color, 180f, 180f, false, Offset(w * 0.32f, h * 0.1f), Size(w * 0.36f, w * 0.36f),
+                style = Stroke(w * 0.1f, cap = StrokeCap.Round)
+            )
+            drawLine(color, Offset(w * 0.32f, h * 0.28f), Offset(w * 0.32f, h * 0.46f), w * 0.1f)
+            drawLine(color, Offset(w * 0.68f, h * 0.28f), Offset(w * 0.68f, h * 0.46f), w * 0.1f)
+        }
+    }
+}
+
+fun DrawScope.iconHeadphones(color: Color) {
+    val w = size.width
+    val h = size.height
+    drawArc(
+        color, 180f, 180f, false, Offset(w * 0.16f, h * 0.12f), Size(w * 0.68f, w * 0.68f),
+        style = Stroke(w * 0.1f, cap = StrokeCap.Round)
+    )
+    drawRoundRect(color, Offset(w * 0.08f, h * 0.46f), Size(w * 0.2f, h * 0.38f), CornerRadius(w * 0.08f))
+    drawRoundRect(color, Offset(w * 0.72f, h * 0.46f), Size(w * 0.2f, h * 0.38f), CornerRadius(w * 0.08f))
+}
+
 fun DrawScope.iconMoon(color: Color) {
     val w = size.width
     val h = size.height
@@ -353,6 +475,8 @@ fun EventContent(ev: IslandEvent) {
         IslandEvents.PLANE_OFF -> Color(0xFF8E8E93)
         IslandEvents.FOCUS_ON -> Color(0xFFBF5AF2)
         IslandEvents.FOCUS_OFF -> Color(0xFF8E8E93)
+        IslandEvents.UNLOCK -> Color.White
+        IslandEvents.BT -> Color(0xFF0A84FF)
         else -> Color(0xFFFF3B30)
     }
     Row(
@@ -385,6 +509,12 @@ fun EventContent(ev: IslandEvent) {
                     rotate((1f - t.value.coerceIn(0f, 1f)) * -60f, center) {
                         iconMoon(tint)
                     }
+                }
+                IslandEvents.UNLOCK -> {
+                    iconLock(tint, t.value.coerceIn(0f, 1f))
+                }
+                IslandEvents.BT -> {
+                    iconHeadphones(tint)
                 }
                 else -> {
                     rotate(135f * t.value.coerceIn(0f, 1f), center) {

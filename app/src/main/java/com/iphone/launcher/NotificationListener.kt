@@ -37,7 +37,8 @@ class TimerInfo(
     val title: String,
     val whenMs: Long,
     val countDown: Boolean,
-    val intent: PendingIntent?
+    val intent: PendingIntent?,
+    val actions: List<CallAction> = emptyList()
 )
 
 class ToastInfo(
@@ -338,7 +339,10 @@ class NotificationListener : NotificationListenerService() {
                             title = nn.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "Timer",
                             whenMs = nn.`when`,
                             countDown = nn.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN),
-                            intent = nn.contentIntent
+                            intent = nn.contentIntent,
+                            actions = (nn.actions ?: emptyArray()).map {
+                                CallAction(it.title?.toString() ?: "", it.actionIntent)
+                            }
                         )
                     }
             } catch (e: Exception) {
@@ -454,7 +458,10 @@ class NotificationListener : NotificationListenerService() {
     private val liveApps = setOf(
         "com.application.zomato", "in.swiggy.android", "com.ubercab", "com.olacabs.customer",
         "com.rapido.passenger", "com.dunzo.user", "com.zeptoconsumerapp", "com.grofers.customerapp",
-        "com.grabtaxi.passenger", "com.bigbasket.mobileapp"
+        "com.grabtaxi.passenger", "com.bigbasket.mobileapp",
+        "com.cricbuzz.android", "com.july.cricinfo", "com.flightradar24free", "com.ixigo",
+        "com.google.android.apps.recorder", "com.android.soundrecorder", "com.android.bbksoundrecorder",
+        "com.coloros.soundrecorder", "com.sec.android.app.voicenote", "com.miui.soundrecorder"
     )
 
     // Delivery / cab / download jaisi chalti cheezein (progress wali ya jaane-pehchane apps)

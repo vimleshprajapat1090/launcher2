@@ -338,36 +338,26 @@ fun dominantTint(bmp: Bitmap): Int {
 
 fun loadApps(context: Context): List<AppItem> {
     val pm = context.packageManager
-
-    // Normal launcher apps.
-    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    val launcherActivities = pm.queryIntentActivities(launcherIntent, 0)
-
-    // Some manufacturers expose the Phone app through ACTION_DIAL rather
-    // than a normal launcher entry. Include the device's dialer as well.
-    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))
-    val dialerActivities = pm.queryIntentActivities(dialIntent, PackageManager.MATCH_DEFAULT_ONLY)
-
-    return (launcherActivities + dialerActivities)
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    return pm.queryIntentActivities(intent, 0)
         .filter { it.activityInfo.packageName != context.packageName }
-        .distinctBy { it.activityInfo.packageName }
-        .map { info ->
-            val pkg = info.activityInfo.packageName
-            val rendered = renderIcon(info.loadIcon(pm))
+        .map {
+            val rendered = renderIcon(it.loadIcon(pm))
             AppItem(
-                label = info.loadLabel(pm).toString(),
-                pkg = pkg,
+                label = it.loadLabel(pm).toString(),
+                pkg = it.activityInfo.packageName,
                 icon = rendered.first.asImageBitmap(),
-                category = categoryOf(pm, pkg),
+                category = categoryOf(pm, it.activityInfo.packageName),
                 opaque = rendered.second,
                 tint = if (rendered.second) 0xFF2C2C2E.toInt() else dominantTint(rendered.first),
                 installed = try {
-                    pm.getPackageInfo(pkg, 0).firstInstallTime
+                    pm.getPackageInfo(it.activityInfo.packageName, 0).firstInstallTime
                 } catch (e: Exception) {
                     0L
                 }
             )
         }
+        .distinctBy { it.pkg }
         .sortedBy { it.label.lowercase() }
 }
 
@@ -586,7 +576,6 @@ fun LauncherScreen(
     var folderMenu by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf(false) }
     var wallVersion by remember { mutableStateOf(0) }
-    var liveWall by remember { mutableStateOf(prefs.getInt("livewall", 0)) }
     var pendingWall by remember { mutableStateOf<Bitmap?>(null) }
     var pendingPage by remember { mutableStateOf(-1) }
     var dockPos by remember { mutableStateOf(Offset.Zero) }
@@ -953,14 +942,8 @@ fun LauncherScreen(
         saveList("widgets", list)
     }
 
-    fun setLiveWall(k: Int) {
-        liveWall = k
-        prefs.edit().putInt("livewall", k).apply()
-    }
-
     fun applyNewPreset(i: Int) {
         val dm = context.resources.displayMetrics
-        setLiveWall(0)
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 saveWallpaperBitmap(context, WallFx.make(i, dm.widthPixels, dm.heightPixels))
@@ -971,7 +954,6 @@ fun LauncherScreen(
 
     fun applyPreset(i: Int) {
         val dm = context.resources.displayMetrics
-        setLiveWall(0)
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 saveWallpaperBitmap(context, makePresetWallpaper(i, dm.widthPixels, dm.heightPixels))
@@ -987,10 +969,10 @@ fun LauncherScreen(
         val gap = if (mode == 1) 24L * 3600_000L else 6L * 3600_000L
         val now = System.currentTimeMillis()
         if (now - prefs.getLong("wpautolast", 0L) < gap) return
-        val pool = intArrayOf(9, 7, 2, 5, 8, 3, 4)
+        val pool = intArrayOf(0, 1, 2, 3, 5, 7, 6)
         val idx = prefs.getInt("wpautoidx", 0)
         prefs.edit().putLong("wpautolast", now).putInt("wpautoidx", idx + 1).apply()
-        applyPreset(pool[idx % pool.size])
+        applyNewPreset(pool[idx % pool.size])
     }
 
     DisposableEffect(lifeOwner) {
@@ -1119,7 +1101,7 @@ fun LauncherScreen(
             if (!editing) ctrl.bounds.clear()
         }
 
-        CompositionLocalProvider(LocalFrost provides FrostInfo(if (liteGlass || liveWall > 0) null else wallpaper?.blurred, screenW, screenH)) {
+        CompositionLocalProvider(LocalFrost provides FrostInfo(if (liteGlass) null else wallpaper?.blurred, screenW, screenH)) {
           Box(
             Modifier.fillMaxSize().pointerInput(editing) {
                 if (editing) {
@@ -1162,17 +1144,13 @@ fun LauncherScreen(
                 }
             }
           ) {
-            if (liveWall > 0) {
-                LiveWallpaper(liveWall, Modifier.fillMaxSize())
-            } else {
-                wallpaper?.let { w ->
-                    Image(
-                        bitmap = w.full,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+            wallpaper?.let { w ->
+                Image(
+                    bitmap = w.full,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
 
             Column(
@@ -1534,17 +1512,17 @@ fun LauncherScreen(
 
                 val wallEntries = buildList<MenuEntry> {
                     add(MenuEntry("Photo se wallpaper lagao") { picker.launch("image/*") })
-                    PRESET_NAMES.forEachIndexed { i, name ->
-                        add(MenuEntry("Wallpaper: " + name) { applyPreset(i) })
-                    }
                     WallFx.NAMES.forEachIndexed { i, name ->
                         add(MenuEntry("Wallpaper: " + name) { applyNewPreset(i) })
                     }
-                    LiveWallNames.NAMES.forEachIndexed { i, name ->
-                        add(MenuEntry("Live wallpaper: " + name) { setLiveWall(i + 1) })
+                    PRESET_NAMES.forEachIndexed { i, name ->
+                        val ln = name.lowercase()
+                        val bad = ln.contains("aurora") || ln.contains("neon") || ln.contains("moon") ||
+                            ln.contains("space") || ln.contains("mesh") || ln.contains("ember")
+                        if (!bad) add(MenuEntry("Wallpaper: " + name) { applyPreset(i) })
                     }
-                    LiveWallNames.NAMES.forEachIndexed { i, name ->
-                        add(MenuEntry("Asli live wallpaper (lock screen bhi): " + name) {
+                    WallArt.LIVE_NAMES.forEachIndexed { i, name ->
+                        add(MenuEntry("Live wallpaper (lock screen bhi): " + name) {
                             prefs.edit().putInt("syslive", i + 1).apply()
                             try {
                                 val it = android.content.Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
@@ -1558,9 +1536,6 @@ fun LauncherScreen(
                                 Toast.makeText(context, "Live wallpaper chooser nahi khula", Toast.LENGTH_SHORT).show()
                             }
                         })
-                    }
-                    if (liveWall > 0) {
-                        add(MenuEntry("Live wallpaper band karo") { setLiveWall(0) })
                     }
                     if (wallpaper != null) {
                         add(MenuEntry("Wallpaper hatao") {

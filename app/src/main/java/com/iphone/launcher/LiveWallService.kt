@@ -1,16 +1,17 @@
 package com.iphone.launcher
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RadialGradient
-import android.graphics.Shader
+import android.graphics.RectF
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
+import java.util.Random
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -26,8 +27,35 @@ class LiveWallService : WallpaperService() {
         private var w = 0
         private var h = 0
         private val startMs = System.currentTimeMillis()
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val path = Path()
+        private val ribPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ribPath = Path()
+        private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val dst = RectF()
+
+        @Volatile private var nebula: Bitmap? = null
+        @Volatile private var building = false
+
+        // twinkling stars (Deep Space Live)
+        private val starCount = 230
+        private val sx = FloatArray(starCount)
+        private val sy = FloatArray(starCount)
+        private val sb = FloatArray(starCount)
+        private val sp = FloatArray(starCount)
+        private val sk = IntArray(starCount)
+
+        init {
+            val r = Random(77)
+            for (i in 0 until starCount) {
+                sx[i] = -0.06f + r.nextFloat() * 1.12f
+                sy[i] = r.nextFloat()
+                val q = r.nextFloat()
+                sb[i] = 0.25f + 0.75f * q * q
+                sp[i] = r.nextFloat() * 6.2831f
+                sk[i] = 1 + r.nextInt(6)
+            }
+        }
+
         private val frame = object : Runnable {
             override fun run() {
                 drawFrame()
@@ -37,6 +65,9 @@ class LiveWallService : WallpaperService() {
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
+            if (width != w || height != h) {
+                nebula = null
+            }
             w = width
             h = height
             drawFrame()
@@ -60,36 +91,14 @@ class LiveWallService : WallpaperService() {
             super.onDestroy()
         }
 
-        private fun glow(c: Canvas, cx: Float, cy: Float, r: Float, rgb: Int, alpha: Float) {
-            val a = (alpha * 255f).toInt().coerceIn(0, 255)
-            val m = (a * 0.4f).toInt()
-            val base = rgb and 0x00FFFFFF
-            paint.shader = RadialGradient(
-                cx, cy, r,
-                intArrayOf((a shl 24) or base, (m shl 24) or base, base),
-                floatArrayOf(0f, 0.5f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            c.drawCircle(cx, cy, r, paint)
-            paint.shader = null
-        }
-
-        private fun silk(c: Canvas, t: Float, baseY: Float, amp: Float, k: Int, phase: Float, top: Int, bottom: Int) {
-            val fw = w.toFloat()
-            val fh = h.toFloat()
-            path.reset()
-            path.moveTo(0f, fh)
-            var x = 0f
-            while (x <= fw) {
-                val y = baseY + amp * sin((x / fw) * 2f * PI.toFloat() * 1.1f + phase + t * k)
-                path.lineTo(x, y)
-                x += 12f
+        private fun lock(holder: SurfaceHolder): Canvas? {
+            if (Build.VERSION.SDK_INT >= 26) {
+                try {
+                    return holder.lockHardwareCanvas()
+                } catch (e: Exception) {
+                }
             }
-            path.lineTo(fw, fh)
-            path.close()
-            paint.shader = LinearGradient(0f, baseY - amp, 0f, fh, top, bottom, Shader.TileMode.CLAMP)
-            c.drawPath(path, paint)
-            paint.shader = null
+            return holder.lockCanvas()
         }
 
         private fun drawFrame() {
@@ -97,7 +106,7 @@ class LiveWallService : WallpaperService() {
             val holder = surfaceHolder
             var c: Canvas? = null
             try {
-                c = holder.lockCanvas()
+                c = lock(holder)
                 if (c != null) paintScene(c)
             } catch (e: Exception) {
             } finally {
@@ -110,33 +119,61 @@ class LiveWallService : WallpaperService() {
             }
         }
 
+        private fun ensureNebula() {
+            if (nebula != null || building) return
+            building = true
+            val ww = w
+            val hh = h
+            Thread {
+                try {
+                    nebula = WallArt.nebulaSmall(ww / 5, hh / 5)
+                } catch (e: Throwable) {
+                } finally {
+                    building = false
+                }
+            }.start()
+        }
+
         private fun paintScene(c: Canvas) {
             val kind = getSharedPreferences("launcher", Context.MODE_PRIVATE).getInt("syslive", 1)
             val fw = w.toFloat()
             val fh = h.toFloat()
-            val t = (((System.currentTimeMillis() - startMs) % 48000L).toFloat() / 48000f) * 2f * PI.toFloat()
+            val t = (((System.currentTimeMillis() - startMs) % 24000L).toFloat() / 24000f) * 2f * PI.toFloat()
             when (kind) {
-                2 -> { // Lava Glow
-                    c.drawColor(0xFF050202.toInt())
-                    glow(c, fw * (0.50f + 0.20f * sin(t)), fh * (0.92f - 0.05f * cos(t * 2f)), fw * 1.05f, 0xFF4A12, 0.62f)
-                    glow(c, fw * (0.20f + 0.10f * cos(t)), fh * (0.80f + 0.08f * sin(t * 2f)), fw * 0.70f, 0xFF2D55, 0.50f)
-                    glow(c, fw * (0.82f + 0.08f * sin(t * 2f + 2f)), fh * (0.70f + 0.07f * cos(t)), fw * 0.65f, 0xFF9F0A, 0.40f)
+                2 -> deepSpace(c, fw, fh, t)
+                3 -> {
+                    c.drawColor(0xFFECEEF3.toInt())
+                    WallArt.ribbon(c, w, h, t, true, ribPaint, ribPath)
                 }
-                3 -> { // Silver Flow (light)
-                    paint.shader = LinearGradient(0f, 0f, 0f, fh, 0xFFF4F5F7.toInt(), 0xFFB9BDC6.toInt(), Shader.TileMode.CLAMP)
-                    c.drawRect(0f, 0f, fw, fh, paint)
-                    paint.shader = null
-                    silk(c, t, fh * 0.42f, fh * 0.05f, 1, 0.5f, 0xD2FFFFFF.toInt(), 0x78C4C8D0)
-                    silk(c, t, fh * 0.56f, fh * 0.055f, 2, 2.4f, 0xBEFFFFFF.toInt(), 0x8CA9AEB8.toInt())
-                    silk(c, t, fh * 0.70f, fh * 0.05f, 1, 4.2f, 0xAAEEF0F4.toInt(), 0xAA9298A4.toInt())
-                    silk(c, t, fh * 0.84f, fh * 0.045f, 2, 1.1f, 0x96DDE0E6.toInt(), 0xC87F8592.toInt())
+                else -> {
+                    c.drawColor(0xFF030309.toInt())
+                    WallArt.ribbon(c, w, h, t, false, ribPaint, ribPath)
                 }
-                else -> { // Aurora
-                    c.drawColor(0xFF000000.toInt())
-                    glow(c, fw * (0.30f + 0.12f * sin(t)), fh * (0.30f + 0.06f * cos(t)), fw * 0.9f, 0x30D158, 0.42f)
-                    glow(c, fw * (0.75f + 0.10f * cos(t * 2f)), fh * (0.45f + 0.08f * sin(t)), fw * 0.85f, 0x64D2FF, 0.34f)
-                    glow(c, fw * (0.45f + 0.15f * sin(t * 2f + 1f)), fh * (0.70f + 0.06f * cos(t * 2f)), fw * 0.95f, 0xBF5AF2, 0.38f)
-                }
+            }
+        }
+
+        private fun deepSpace(c: Canvas, fw: Float, fh: Float, t: Float) {
+            c.drawColor(0xFF020208.toInt())
+            ensureNebula()
+            val drift = sin(t) * 0.025f * fw
+            val dy = cos(t) * 0.012f * fh
+            val b = nebula
+            if (b != null) {
+                c.save()
+                c.translate(drift, dy)
+                c.scale(1.10f, 1.10f, fw / 2f, fh / 2f)
+                dst.set(0f, 0f, fw, fh)
+                c.drawBitmap(b, null, dst, bmpPaint)
+                c.restore()
+            }
+            val s = fw / 1080f
+            for (i in 0 until starCount) {
+                val tw = 0.55f + 0.45f * sin(t * sk[i] + sp[i])
+                val a = (sb[i] * tw * 255f).toInt().coerceIn(0, 255)
+                starPaint.color = (a shl 24) or 0x00FFFFFF
+                val x = sx[i] * fw + drift * 1.6f
+                val y = sy[i] * fh + dy * 1.6f
+                c.drawCircle(x, y, (0.7f + 1.3f * sb[i]) * s * 1.3f, starPaint)
             }
         }
     }
