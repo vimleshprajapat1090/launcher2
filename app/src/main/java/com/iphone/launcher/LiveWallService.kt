@@ -4,12 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.service.wallpaper.WallpaperService
+import android.view.Choreographer
 import android.view.SurfaceHolder
 import java.util.Random
 import kotlin.math.PI
@@ -22,13 +20,12 @@ class LiveWallService : WallpaperService() {
     override fun onCreateEngine(): Engine = WallEngine()
 
     inner class WallEngine : Engine() {
-        private val handler = Handler(Looper.getMainLooper())
+        private var lastDraw = 0L
         private var visible = false
         private var w = 0
         private var h = 0
         private val startMs = System.currentTimeMillis()
         private val ribPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val ribPath = Path()
         private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
         private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val dst = RectF()
@@ -56,10 +53,16 @@ class LiveWallService : WallpaperService() {
             }
         }
 
-        private val frame = object : Runnable {
-            override fun run() {
-                drawFrame()
-                if (visible) handler.postDelayed(this, 33L)
+        // Choreographer: frame barabar gap par chalte hain (30 fps), jhatka nahi lagta
+        private val frame = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (!visible) return
+                val nowMs = frameTimeNanos / 1000000L
+                if (nowMs - lastDraw >= 28L) {
+                    lastDraw = nowMs
+                    drawFrame()
+                }
+                Choreographer.getInstance().postFrameCallback(this)
             }
         }
 
@@ -75,19 +78,19 @@ class LiveWallService : WallpaperService() {
 
         override fun onVisibilityChanged(v: Boolean) {
             visible = v
-            handler.removeCallbacks(frame)
-            if (v) handler.post(frame)
+            Choreographer.getInstance().removeFrameCallback(frame)
+            if (v) Choreographer.getInstance().postFrameCallback(frame)
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             visible = false
-            handler.removeCallbacks(frame)
+            Choreographer.getInstance().removeFrameCallback(frame)
             super.onSurfaceDestroyed(holder)
         }
 
         override fun onDestroy() {
             visible = false
-            handler.removeCallbacks(frame)
+            Choreographer.getInstance().removeFrameCallback(frame)
             super.onDestroy()
         }
 
@@ -143,11 +146,11 @@ class LiveWallService : WallpaperService() {
                 2 -> deepSpace(c, fw, fh, t)
                 3 -> {
                     c.drawColor(0xFFECEEF3.toInt())
-                    WallArt.ribbon(c, w, h, t, true, ribPaint, ribPath)
+                    WallArt.ribbonLive(c, w, h, t, true, ribPaint)
                 }
                 else -> {
                     c.drawColor(0xFF030309.toInt())
-                    WallArt.ribbon(c, w, h, t, false, ribPaint, ribPath)
+                    WallArt.ribbonLive(c, w, h, t, false, ribPaint)
                 }
             }
         }

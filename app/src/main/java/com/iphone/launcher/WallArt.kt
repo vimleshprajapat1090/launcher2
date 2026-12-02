@@ -309,6 +309,63 @@ object WallArt {
         return bmp
     }
 
+    // ---------- Live ke liye halka ribbon (kam lines, drawLines: GPU par tez) ----------
+    private val liveBuf = FloatArray(72 * 4)
+    private val livePts = FloatArray(73 * 2)
+
+    fun ribbonLive(c: Canvas, w: Int, h: Int, t: Float, light: Boolean, paint: Paint) {
+        val fw = w.toFloat()
+        val fh = h.toFloat()
+        val s = fw / 540f
+        val cols = if (light) RIB_LIGHT else RIB_DARK
+        val n = 44
+        val seg = 72
+        val pi = PI.toFloat()
+        val twoPi = 2f * pi
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.xfermode = if (light) null else ADD_MODE
+        for (i in 0 until n) {
+            val k = i / (n - 1f)
+            val ph = k * 1.7f
+            for (j in 0..seg) {
+                val u = -0.05f + 1.10f * j / seg
+                val uc = u.coerceIn(0f, 1f)
+                val env = max(0f, sin(uc * pi)).pow(0.6f)
+                livePts[j * 2] = u * fw
+                livePts[j * 2 + 1] = fh * 0.60f +
+                    fh * 0.17f * sin(u * twoPi * 0.85f + ph + 0.5f + t) * (0.5f + 0.5f * env) +
+                    fh * 0.07f * sin(u * twoPi * 1.7f + ph * 2f + 1.3f + 2f * t) * (0.35f + 0.65f * k) +
+                    (k - 0.5f) * fh * 0.20f * (0.15f + env)
+            }
+            for (j in 0 until seg) {
+                liveBuf[j * 4] = livePts[j * 2]
+                liveBuf[j * 4 + 1] = livePts[j * 2 + 1]
+                liveBuf[j * 4 + 2] = livePts[j * 2 + 2]
+                liveBuf[j * 4 + 3] = livePts[j * 2 + 3]
+            }
+            val c0 = k * (cols.size - 1)
+            val jj = min(c0.toInt(), cols.size - 2)
+            val f = c0 - jj
+            val r = (cols[jj][0] * (1f - f) + cols[jj + 1][0] * f).toInt()
+            val g = (cols[jj][1] * (1f - f) + cols[jj + 1][1] * f).toInt()
+            val b = (cols[jj][2] * (1f - f) + cols[jj + 1][2] * f).toInt()
+            val a = 0.32f + 0.45f * max(0f, sin(k * pi))
+            val rgb = (r shl 16) or (g shl 8) or b
+            if (i % 4 == 0) {
+                paint.strokeWidth = (if (light) 9f else 11f) * s
+                val ga = if (light) 0.06f else 0.16f
+                paint.color = (((a * ga * 255f).toInt().coerceIn(1, 255)) shl 24) or rgb
+                c.drawLines(liveBuf, 0, seg * 4, paint)
+            }
+            paint.strokeWidth = 1.9f * s
+            val ma = if (light) 0.75f else 1f
+            paint.color = (((a * ma * 255f).toInt().coerceIn(1, 255)) shl 24) or rgb
+            c.drawLines(liveBuf, 0, seg * 4, paint)
+        }
+        paint.xfermode = null
+    }
+
     // ---------- Silk Ribbon (static + live dono) ----------
     private val RIB_DARK = arrayOf(
         intArrayOf(60, 110, 255), intArrayOf(120, 80, 255), intArrayOf(225, 80, 205), intArrayOf(255, 130, 110)
