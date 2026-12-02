@@ -711,7 +711,7 @@ fun DynamicIsland(
             }
         }
         Box(Modifier.width(side).height(36.dp)) {
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = secondary != null,
                 modifier = Modifier.padding(start = 8.dp),
                 enter = scaleIn(spring(0.55f, 380f)) + fadeIn(tween(160)),
