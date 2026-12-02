@@ -338,26 +338,36 @@ fun dominantTint(bmp: Bitmap): Int {
 
 fun loadApps(context: Context): List<AppItem> {
     val pm = context.packageManager
-    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    return pm.queryIntentActivities(intent, 0)
+
+    // Normal launcher apps.
+    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    val launcherActivities = pm.queryIntentActivities(launcherIntent, 0)
+
+    // Some manufacturers expose the Phone app through ACTION_DIAL rather
+    // than a normal launcher entry. Include the device's dialer as well.
+    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))
+    val dialerActivities = pm.queryIntentActivities(dialIntent, PackageManager.MATCH_DEFAULT_ONLY)
+
+    return (launcherActivities + dialerActivities)
         .filter { it.activityInfo.packageName != context.packageName }
-        .map {
-            val rendered = renderIcon(it.loadIcon(pm))
+        .distinctBy { it.activityInfo.packageName }
+        .map { info ->
+            val pkg = info.activityInfo.packageName
+            val rendered = renderIcon(info.loadIcon(pm))
             AppItem(
-                label = it.loadLabel(pm).toString(),
-                pkg = it.activityInfo.packageName,
+                label = info.loadLabel(pm).toString(),
+                pkg = pkg,
                 icon = rendered.first.asImageBitmap(),
-                category = categoryOf(pm, it.activityInfo.packageName),
+                category = categoryOf(pm, pkg),
                 opaque = rendered.second,
                 tint = if (rendered.second) 0xFF2C2C2E.toInt() else dominantTint(rendered.first),
                 installed = try {
-                    pm.getPackageInfo(it.activityInfo.packageName, 0).firstInstallTime
+                    pm.getPackageInfo(pkg, 0).firstInstallTime
                 } catch (e: Exception) {
                     0L
                 }
             )
         }
-        .distinctBy { it.pkg }
         .sortedBy { it.label.lowercase() }
 }
 
