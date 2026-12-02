@@ -63,7 +63,7 @@ class IslandOverlay(private val context: Context) : LifecycleOwner, SavedStateRe
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        lp.y = (6 * context.resources.displayMetrics.density).toInt()
+        lp.y = (16 * context.resources.displayMetrics.density).toInt()
         try {
             wm.addView(v, lp)
             view = v

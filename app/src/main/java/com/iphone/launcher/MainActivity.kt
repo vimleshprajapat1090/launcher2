@@ -1166,7 +1166,7 @@ fun LauncherScreen(
             }
 
             Column(
-                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 44.dp)
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 54.dp)
                     .graphicsLayer {
                         scaleX = homeScale.value
                         scaleY = homeScale.value
@@ -1948,7 +1948,7 @@ fun LauncherScreen(
             }
 
             Box(
-                Modifier.fillMaxWidth().statusBarsPadding().padding(top = 6.dp),
+                Modifier.fillMaxWidth().statusBarsPadding().padding(top = 16.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
                 DynamicIsland(
