@@ -30,6 +30,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -71,7 +72,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -82,6 +85,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 data class MediaInfo(
     val title: String,
@@ -348,6 +352,81 @@ class MediaWatcher(private val context: Context) {
     fun prev() {
         val c = controller
         if (c != null) c.transportControls.skipToPrevious() else sendKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+    }
+}
+
+// Ek hi detector: tap, long-press, upar/neeche swipe aur side-swipe sab yahin pakde jaate hain
+suspend fun PointerInputScope.islandGestures(
+    onTap: () -> Unit,
+    onLong: () -> Unit,
+    onVSwipe: (Int) -> Unit,
+    onHSwipe: () -> Unit
+) {
+    val slop = viewConfiguration.touchSlop
+    val longMs = viewConfiguration.longPressTimeoutMillis
+    awaitPointerEventScope {
+        while (true) {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var dx = 0f
+            var dy = 0f
+            var state = 0 // 0 = tay nahi, 1 = long-press ho gaya, 2 = swipe chal raha, 3 = kisi child ne le liya
+            var up = false
+            val finished = withTimeoutOrNull(longMs) {
+                while (state == 0 && !up) {
+                    val ev = awaitPointerEvent()
+                    val c = ev.changes.firstOrNull { it.id == down.id }
+                    if (c == null) {
+                        up = true
+                    } else if (c.isConsumed) {
+                        state = 3
+                    } else {
+                        val pc = c.positionChange()
+                        dx += pc.x
+                        dy += pc.y
+                        if (!c.pressed) {
+                            up = true
+                        } else if (abs(dx) > slop || abs(dy) > slop) {
+                            state = 2
+                        }
+                    }
+                }
+                true
+            }
+            if (state == 3) continue
+            if (finished == null) {
+                state = 1
+                onLong()
+            }
+            if (state == 0 && up) {
+                onTap()
+                continue
+            }
+            if (state == 1) {
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val c = ev.changes.firstOrNull { it.id == down.id }
+                    if (c == null || !c.pressed) break
+                }
+                continue
+            }
+            if (state == 2) {
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val c = ev.changes.firstOrNull { it.id == down.id }
+                    if (c == null) break
+                    val pc = c.positionChange()
+                    dx += pc.x
+                    dy += pc.y
+                    c.consume()
+                    if (!c.pressed) break
+                }
+                if (abs(dy) >= abs(dx)) {
+                    if (dy < -30f) onVSwipe(-1) else if (dy > 30f) onVSwipe(1)
+                } else {
+                    if (abs(dx) > 40f) onHSwipe()
+                }
+            }
+        }
     }
 }
 
@@ -629,33 +708,11 @@ fun DynamicIsland(
         Box(
             Modifier.width(ow).height(oh)
                 .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = { dragSum[0] = 0f },
-                        onDragEnd = {
-                            val d = dragSum[0]
-                            dragSum[0] = 0f
-                            if (d < -30f) swipeRef(-1) else if (d > 30f) swipeRef(1)
-                        },
-                        onDragCancel = { dragSum[0] = 0f },
-                        onVerticalDrag = { _, dy -> dragSum[0] += dy }
-                    )
-                }
-                .pointerInput(Unit) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { hSum[0] = 0f },
-                        onDragEnd = {
-                            val d = hSum[0]
-                            hSum[0] = 0f
-                            if (d < -40f || d > 40f) hswipeRef()
-                        },
-                        onDragCancel = { hSum[0] = 0f },
-                        onHorizontalDrag = { _, dx -> hSum[0] += dx }
-                    )
-                }
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onLongPress = { longRef() },
-                        onTap = { tapRef() }
+                    islandGestures(
+                        onTap = { tapRef() },
+                        onLong = { longRef() },
+                        onVSwipe = { d -> swipeRef(d) },
+                        onHSwipe = { hswipeRef() }
                     )
                 },
             contentAlignment = Alignment.TopCenter
