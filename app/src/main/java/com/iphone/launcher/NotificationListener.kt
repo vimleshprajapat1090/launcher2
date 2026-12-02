@@ -345,6 +345,7 @@ class NotificationListener : NotificationListenerService() {
                             }
                         )
                     }
+                    ?: activeNotifications?.firstNotNullOfOrNull { clockTimerFrom(it) }
             } catch (e: Exception) {
                 null
             }
@@ -479,6 +480,62 @@ class NotificationListener : NotificationListenerService() {
             (max > 0 && !indet) || sbn.packageName in liveApps
         } catch (e: Exception) {
             false
+        }
+    }
+
+    private val clockNum = Regex("(\\d{1,2}):(\\d{2})(?::(\\d{2}))?")
+
+    private fun parseClockMs(s: String): Long? {
+        val m = clockNum.find(s) ?: return null
+        val a = m.groupValues[1].toLong()
+        val b = m.groupValues[2].toLong()
+        val c = m.groupValues[3]
+        return if (c.isEmpty()) {
+            (a * 60L + b) * 1000L
+        } else {
+            ((a * 60L + b) * 60L + c.toLong()) * 1000L
+        }
+    }
+
+    // Jin Clock apps ki notification me chronometer flag nahi hota (Vivo, Oppo, Xiaomi...), unka
+    // timer / stopwatch notification ke text se (jaise 04:59) padh lo
+    private fun clockTimerFrom(sbn: StatusBarNotification): TimerInfo? {
+        return try {
+            val nn = sbn.notification
+            val pkg = sbn.packageName.lowercase()
+            if (sbn.packageName == packageName) return null
+            if (!(pkg.contains("clock") || pkg.contains("timer") || pkg.contains("stopwatch") || pkg.contains("alarm"))) {
+                return null
+            }
+            if (nn.category == Notification.CATEGORY_CALL || nn.category == Notification.CATEGORY_TRANSPORT) return null
+            val ex = nn.extras
+            val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+            val text = ex.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+            val sub = ex.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString() ?: ""
+            val big = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: ""
+            val ticker = nn.tickerText?.toString() ?: ""
+            val all = title + " " + text + " " + sub + " " + big + " " + ticker
+            val low = all.lowercase()
+            val hasWord = low.contains("timer") || low.contains("stopwatch") || low.contains("countdown")
+            if (!sbn.isOngoing && !hasWord) return null
+            if (low.contains("alarm") && !hasWord) return null
+            if (low.contains(" am") || low.contains(" pm")) return null
+            val ms = parseClockMs(all) ?: return null
+            if (ms <= 0L) return null
+            val up = low.contains("stopwatch")
+            val now = System.currentTimeMillis()
+            val end = ((now + ms + 500L) / 1000L) * 1000L
+            TimerInfo(
+                title = if (title.isNotBlank()) title else if (up) "Stopwatch" else "Timer",
+                whenMs = if (up) now - ms else end,
+                countDown = !up,
+                intent = nn.contentIntent,
+                actions = (nn.actions ?: emptyArray()).map {
+                    CallAction(it.title?.toString() ?: "", it.actionIntent)
+                }
+            )
+        } catch (e: Exception) {
+            null
         }
     }
 

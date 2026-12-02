@@ -311,8 +311,9 @@ fun fmtDur(ms: Long): String {
 object TimerTotals {
     private val map = HashMap<Long, Long>()
     fun total(whenMs: Long): Long {
-        val v = map[whenMs]
-        if (v != null) return v
+        for ((k, tv) in map) {
+            if (k - whenMs in -2500L..2500L) return tv
+        }
         val t = (whenMs - System.currentTimeMillis()).coerceAtLeast(1000L)
         if (map.size > 20) map.clear()
         map[whenMs] = t
