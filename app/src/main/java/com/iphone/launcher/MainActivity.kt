@@ -576,6 +576,7 @@ fun LauncherScreen(
     var folderMenu by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf(false) }
     var wallVersion by remember { mutableStateOf(0) }
+    var liveWall by remember { mutableStateOf(prefs.getInt("livewall", 0)) }
     var pendingWall by remember { mutableStateOf<Bitmap?>(null) }
     var pendingPage by remember { mutableStateOf(-1) }
     var dockPos by remember { mutableStateOf(Offset.Zero) }
@@ -942,8 +943,25 @@ fun LauncherScreen(
         saveList("widgets", list)
     }
 
+    fun setLiveWall(k: Int) {
+        liveWall = k
+        prefs.edit().putInt("livewall", k).apply()
+    }
+
+    fun applyNewPreset(i: Int) {
+        val dm = context.resources.displayMetrics
+        setLiveWall(0)
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                saveWallpaperBitmap(context, WallFx.make(i, dm.widthPixels, dm.heightPixels))
+            }
+            if (ok) wallVersion += 1
+        }
+    }
+
     fun applyPreset(i: Int) {
         val dm = context.resources.displayMetrics
+        setLiveWall(0)
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 saveWallpaperBitmap(context, makePresetWallpaper(i, dm.widthPixels, dm.heightPixels))
@@ -1091,7 +1109,7 @@ fun LauncherScreen(
             if (!editing) ctrl.bounds.clear()
         }
 
-        CompositionLocalProvider(LocalFrost provides FrostInfo(if (liteGlass) null else wallpaper?.blurred, screenW, screenH)) {
+        CompositionLocalProvider(LocalFrost provides FrostInfo(if (liteGlass || liveWall > 0) null else wallpaper?.blurred, screenW, screenH)) {
           Box(
             Modifier.fillMaxSize().pointerInput(editing) {
                 if (editing) {
@@ -1134,13 +1152,17 @@ fun LauncherScreen(
                 }
             }
           ) {
-            wallpaper?.let { w ->
-                Image(
-                    bitmap = w.full,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+            if (liveWall > 0) {
+                LiveWallpaper(liveWall, Modifier.fillMaxSize())
+            } else {
+                wallpaper?.let { w ->
+                    Image(
+                        bitmap = w.full,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
             Column(
@@ -1504,6 +1526,31 @@ fun LauncherScreen(
                     add(MenuEntry("Photo se wallpaper lagao") { picker.launch("image/*") })
                     PRESET_NAMES.forEachIndexed { i, name ->
                         add(MenuEntry("Wallpaper: " + name) { applyPreset(i) })
+                    }
+                    WallFx.NAMES.forEachIndexed { i, name ->
+                        add(MenuEntry("Wallpaper: " + name) { applyNewPreset(i) })
+                    }
+                    LiveWallNames.NAMES.forEachIndexed { i, name ->
+                        add(MenuEntry("Live wallpaper: " + name) { setLiveWall(i + 1) })
+                    }
+                    LiveWallNames.NAMES.forEachIndexed { i, name ->
+                        add(MenuEntry("Asli live wallpaper (lock screen bhi): " + name) {
+                            prefs.edit().putInt("syslive", i + 1).apply()
+                            try {
+                                val it = android.content.Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+                                it.putExtra(
+                                    android.app.WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                                    android.content.ComponentName(context, LiveWallService::class.java)
+                                )
+                                it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(it)
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Live wallpaper chooser nahi khula", Toast.LENGTH_SHORT).show()
+                            }
+                        })
+                    }
+                    if (liveWall > 0) {
+                        add(MenuEntry("Live wallpaper band karo") { setLiveWall(0) })
                     }
                     if (wallpaper != null) {
                         add(MenuEntry("Wallpaper hatao") {

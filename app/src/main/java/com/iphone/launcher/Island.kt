@@ -401,6 +401,10 @@ fun DynamicIsland(
     val ctx = LocalContext.current
     val info = if (media.dismissed) null else media.info
     var expanded by remember { mutableStateOf(false) }
+    // Message padhte waqt island us notification ko pakad ke rakhta hai (auto-hide nahi hota)
+    var heldToast by remember { mutableStateOf<ToastInfo?>(null) }
+    val shownToast: ToastInfo? = heldToast ?: toast
+    val lastTap = remember { longArrayOf(0L) }
     val dragSum = remember { floatArrayOf(0f) }
     val lastSec = remember { intArrayOf(1) }
     val recStart = IslandState.recording
@@ -414,7 +418,7 @@ fun DynamicIsland(
     val mode = when {
         call != null && ringing && !hiddenCall -> 2
         event != null -> 8
-        toast != null -> 3
+        shownToast != null -> 3
         hiddenCall -> 9
         call != null -> 2
         recStart > 0L -> 5
@@ -436,7 +440,7 @@ fun DynamicIsland(
     LaunchedEffect(mode) { expanded = false }
     LaunchedEffect(expanded, mode) {
         if (expanded) {
-            delay(if (mode == 2) 8000L else 5000L)
+            delay(if (mode == 2 || mode == 3) 8000L else 5000L)
             expanded = false
         }
     }
@@ -447,9 +451,20 @@ fun DynamicIsland(
         }
     }
 
+    LaunchedEffect(toast?.key) {
+        val hk = heldToast?.key
+        if (toast != null && hk != null && toast.key != hk) {
+            heldToast = null
+            expanded = false
+        }
+    }
+    LaunchedEffect(expanded) {
+        if (!expanded && heldToast != null) heldToast = null
+    }
+
     val pulse = remember { Animatable(1f) }
-    LaunchedEffect(toast?.key, event?.stamp) {
-        if (toast != null || event != null) {
+    LaunchedEffect(shownToast?.key, event?.stamp) {
+        if (shownToast != null || event != null) {
             pulse.snapTo(0.9f)
             pulse.animateTo(1f, spring(0.38f, 420f))
         }
@@ -458,7 +473,7 @@ fun DynamicIsland(
     val targetW: Dp = when (mode) {
         1 -> if (expanded) 320.dp else 200.dp
         2 -> if (callBig) 340.dp else 214.dp
-        3 -> 320.dp
+        3 -> if (expanded) 340.dp else 320.dp
         4 -> if (expanded) 330.dp else 200.dp
         5 -> 168.dp
         6 -> 230.dp
@@ -470,7 +485,7 @@ fun DynamicIsland(
     val targetH: Dp = when (mode) {
         1 -> if (expanded) 124.dp else 36.dp
         2 -> if (callBig) 132.dp else 36.dp
-        3 -> 88.dp
+        3 -> if (expanded) 158.dp else 88.dp
         4 -> if (expanded) 118.dp else 36.dp
         5 -> 34.dp
         6 -> 36.dp
@@ -510,6 +525,18 @@ fun DynamicIsland(
         }
     }
 
+    val openToast: () -> Unit = {
+        sendIntent(shownToast?.intent)
+        heldToast = null
+        expanded = false
+        IslandState.toast = null
+    }
+    val closeToast: () -> Unit = {
+        heldToast = null
+        expanded = false
+        IslandState.toast = null
+    }
+
     val onTap: () -> Unit = {
         when (mode) {
             0 -> if (!hasAccess) onNeedAccess()
@@ -519,8 +546,18 @@ fun DynamicIsland(
                 if (!ringing && !IslandCall.peek) expanded = !expanded
             }
             3 -> {
-                sendIntent(toast?.intent)
-                IslandState.toast = null
+                // 1 tap = poora message padho (island bada), 2 tap (jaldi) = app/chat seedha khol do
+                val now = System.currentTimeMillis()
+                if (now - lastTap[0] < 380L) {
+                    lastTap[0] = 0L
+                    openToast()
+                } else {
+                    lastTap[0] = now
+                    if (!expanded) {
+                        heldToast = shownToast
+                        expanded = true
+                    }
+                }
             }
             4 -> {
                 if (expanded) {
@@ -564,7 +601,7 @@ fun DynamicIsland(
                         IslandCall.peek = false
                     }
                 }
-                3 -> IslandState.toast = null
+                3 -> closeToast()
                 4, 7 -> if (expanded) expanded = false
                 8 -> IslandEvents.current = null
                 else -> {}
@@ -643,7 +680,7 @@ fun DynamicIsland(
                             2 -> if (call != null) {
                                 if (b) CallBig(call, ringing) else CallCompact(call)
                             }
-                            3 -> if (toast != null) ToastContent(toast)
+                            3 -> if (shownToast != null) ToastContent(shownToast, expanded, openToast, closeToast)
                             4 -> if (timer != null) {
                                 if (b) TimerBig(timer) else TimerContent(timer)
                             }
@@ -1031,34 +1068,85 @@ fun CallBig(call: CallInfo, ringing: Boolean) {
 }
 
 @Composable
-fun ToastContent(t: ToastInfo) {
-    Row(
-        Modifier.fillMaxSize().padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (t.icon != null) {
-            Image(
-                bitmap = t.icon,
-                contentDescription = null,
-                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
-            )
+fun ToastContent(t: ToastInfo, open: Boolean, onOpen: () -> Unit, onClose: () -> Unit) {
+    if (!open) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (t.icon != null) {
+                Image(
+                    bitmap = t.icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
+                )
+            }
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(
+                    t.title,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    t.text,
+                    color = Color(0xFFB0B0B5),
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(
-                t.title,
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+    } else {
+        Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (t.icon != null) {
+                    Image(
+                        bitmap = t.icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(
+                    t.title,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
                 t.text,
-                color = Color(0xFFB0B0B5),
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                color = Color(0xFFD1D1D6),
+                fontSize = 13.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(top = 6.dp)
             )
+            Row(Modifier.fillMaxWidth().height(34.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .clip(RoundedCornerShape(17.dp))
+                        .background(Color(0xFF2C2C2E))
+                        .clickable { onClose() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Hatao", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .clip(RoundedCornerShape(17.dp))
+                        .background(Color(0xFF30D158))
+                        .clickable { onOpen() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Kholo", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }
