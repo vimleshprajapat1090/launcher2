@@ -275,7 +275,27 @@ object WallArt {
         SatinP(9, 3.3f, 0.6f, 1.2f, 0.07f, 14f, 0.06f, 0.85f, 0.25f, 1.6f,
             arrayOf(floatArrayOf(0.9f, 2.8f, 1.1f, 0.5f), floatArrayOf(0.55f, 4.8f, 2.3f, 2.0f), floatArrayOf(0.25f, 7.2f, 0.4f, 3.1f)),
             2.2f, 1.0f, 1.0f, 1.0f,
-            arrayOf(intArrayOf(205, 215, 255), intArrayOf(235, 205, 250), intArrayOf(255, 200, 225), intArrayOf(255, 215, 200), intArrayOf(255, 235, 205)))
+            arrayOf(intArrayOf(205, 215, 255), intArrayOf(235, 205, 250), intArrayOf(255, 200, 225), intArrayOf(255, 215, 200), intArrayOf(255, 235, 205))),
+        // 5 Violet Noir
+        SatinP(21, 11.3f, 0.6f, 1.2f, 0.09f, 18f, 0.20f, 0.30f, 0.80f, 1.6f,
+            arrayOf(floatArrayOf(0.9f, 2.6f, 0.9f, 0.8f), floatArrayOf(0.55f, 4.2f, 2.3f, 2.0f), floatArrayOf(0.25f, 6.4f, 0.4f, 3.0f)),
+            2.2f, 1.0f, 1.0f, 0.9f,
+            arrayOf(intArrayOf(2, 1, 6), intArrayOf(24, 10, 52), intArrayOf(72, 32, 135), intArrayOf(142, 72, 205), intArrayOf(215, 155, 245))),
+        // 6 Graphite Titanium
+        SatinP(23, 12.9f, 0.6f, 1.2f, 0.09f, 18f, 0.28f, 0.34f, 0.80f, 1.6f,
+            arrayOf(floatArrayOf(0.9f, 2.5f, 1.2f, 1.4f), floatArrayOf(0.55f, 4.0f, 2.4f, 0.3f), floatArrayOf(0.25f, 6.2f, 0.2f, 2.2f)),
+            2.2f, 0.8f, 1.0f, 2.1f,
+            arrayOf(intArrayOf(2, 2, 3), intArrayOf(18, 19, 24), intArrayOf(48, 51, 60), intArrayOf(104, 108, 120), intArrayOf(178, 183, 198))),
+        // 7 Forest Night
+        SatinP(27, 14.1f, 0.6f, 1.2f, 0.09f, 18f, 0.20f, 0.26f, 0.80f, 1.6f,
+            arrayOf(floatArrayOf(0.9f, 2.7f, 0.5f, 2.6f), floatArrayOf(0.55f, 4.4f, 2.0f, 1.4f), floatArrayOf(0.25f, 6.5f, 1.1f, 0.2f)),
+            2.3f, 1.4f, 1.0f, 0.4f,
+            arrayOf(intArrayOf(1, 4, 3), intArrayOf(4, 22, 18), intArrayOf(10, 60, 46), intArrayOf(40, 120, 88), intArrayOf(130, 190, 150))),
+        // 8 Rose Noir
+        SatinP(31, 15.7f, 0.6f, 1.2f, 0.09f, 18f, 0.20f, 0.30f, 0.80f, 1.6f,
+            arrayOf(floatArrayOf(0.9f, 2.6f, 1.1f, 0.1f), floatArrayOf(0.55f, 4.3f, 2.6f, 1.9f), floatArrayOf(0.25f, 6.3f, 0.6f, 3.4f)),
+            2.2f, 0.5f, 1.0f, 1.7f,
+            arrayOf(intArrayOf(4, 1, 4), intArrayOf(40, 8, 38), intArrayOf(112, 24, 82), intArrayOf(212, 72, 122), intArrayOf(255, 172, 192)))
     )
 
     private val SAT_TM = floatArrayOf(1f, -1f, 2f)

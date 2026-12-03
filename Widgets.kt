@@ -430,6 +430,7 @@ fun WidgetLayer(
     viewH: Float = 0f
 ) {
     val ctx = LocalContext.current
+    var stackPicker by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     remember { WidgetStore.ensureLoaded(ctx) }
     val data = rememberWidgetData()
@@ -591,7 +592,7 @@ fun WidgetLayer(
         val sp = shown.firstOrNull { it.first == selId }?.second
         if (selId != null && sp != null) {
             val barY = if (sp.y >= 52f) sp.y - 46f else sp.y + sp.h + 6f
-            val barX = sp.x.coerceIn(6f, maxOf(6f, availW - 300f))
+            val barX = sp.x.coerceIn(6f, maxOf(6f, availW - (if (selId == "wstack") 370f else 300f)))
             val move: (Int) -> Unit = { dir ->
                 val np = (page + dir).coerceIn(0, pageCount)
                 if (np != page) {
@@ -636,6 +637,9 @@ fun WidgetLayer(
                     fontSize = 12.sp
                 )
                 BarPill("\u25B6", Color(0x44FFFFFF)) { move(1) }
+                if (selId == "wstack") {
+                    BarPill("Stack", Color(0xFF30D158)) { stackPicker = true }
+                }
                 BarPill("Hatao", Color(0xFFFF453A)) {
                     WidgetStore.places.remove(selId)
                     WidgetStore.selected.value = null
@@ -646,6 +650,9 @@ fun WidgetLayer(
                     WidgetStore.selected.value = null
                 }
             }
+        }
+        if (stackPicker) {
+            WStackPicker { stackPicker = false }
         }
     }
 }
