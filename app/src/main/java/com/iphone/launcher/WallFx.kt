@@ -26,11 +26,15 @@ object WallFx {
         "Sunset Satin (iOS style)",
         "Aqua Dream (iOS style)",
         "Midnight Satin (iOS style, dark)",
-        "Peach Light (iOS style, light)"
+        "Peach Light (iOS style, light)",
+        "Violet Noir (iOS style, dark)",
+        "Graphite Titanium (iOS style, dark)",
+        "Forest Night (iOS style, dark)",
+        "Rose Noir (iOS style, dark)"
     )
 
     // Menu me pehle iOS style wale dikhte hain
-    val MENU_ORDER = listOf(8, 9, 10, 11, 12, 0, 1, 2, 3, 4, 5, 6, 7)
+    val MENU_ORDER = listOf(11, 13, 14, 15, 16, 8, 9, 10, 12, 0, 1, 2, 3, 4, 5, 6, 7)
 
     private fun argb(a: Int, rgb: Int): Int = (a shl 24) or (rgb and 0x00FFFFFF)
 
@@ -108,6 +112,10 @@ object WallFx {
             10 -> WallArt.satinStatic(ww, hh, 2)
             11 -> WallArt.satinStatic(ww, hh, 3)
             12 -> WallArt.satinStatic(ww, hh, 4)
+            13 -> WallArt.satinStatic(ww, hh, 5)
+            14 -> WallArt.satinStatic(ww, hh, 6)
+            15 -> WallArt.satinStatic(ww, hh, 7)
+            16 -> WallArt.satinStatic(ww, hh, 8)
             else -> null
         }
         if (art != null) {
