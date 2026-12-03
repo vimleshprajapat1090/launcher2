@@ -35,6 +35,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -144,6 +147,20 @@ class MainActivity : ComponentActivity() {
         AppFont = loadAppFont()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         IslandState.launcherView = java.lang.ref.WeakReference(window.decorView)
+        // Island events (charging / Bluetooth / silent...) ke liye receiver (do baar chalane se kuch nahi bigadta)
+        IslandEvents.start(applicationContext)
+        // Bluetooth device ka naam island me dikhane ke liye ek baar permission puchho (Android 12+)
+        try {
+            val sp = getSharedPreferences("launcher", Context.MODE_PRIVATE)
+            if (android.os.Build.VERSION.SDK_INT >= 31 &&
+                checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                !sp.getBoolean("btaskedperm", false)
+            ) {
+                sp.edit().putBoolean("btaskedperm", true).apply()
+                requestPermissions(arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT), 4711)
+            }
+        } catch (e: Exception) {
+        }
         setContent {
             val vc = LocalViewConfiguration.current
             CompositionLocalProvider(
@@ -602,6 +619,39 @@ fun LauncherScreen(
     var showLock by remember { mutableStateOf(false) }
     var standByOn by remember { mutableStateOf(false) }
     val homeScale = remember { androidx.compose.animation.core.Animatable(1f) }
+    var homeOrigin by remember { mutableStateOf(Offset.Zero) }
+
+    // Parallax: phone tilt karne par wallpaper halka sa hilta hai (iPhone jaisa)
+    var parallaxOn by remember { mutableStateOf(prefs.getBoolean("parallax", true)) }
+    val tilt = remember { mutableStateOf(Offset.Zero) }
+    androidx.compose.runtime.DisposableEffect(parallaxOn) {
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
+        val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+        var listener: android.hardware.SensorEventListener? = null
+        if (parallaxOn && sensor != null) {
+            var fx = 0f
+            var fy = 0f
+            listener = object : android.hardware.SensorEventListener {
+                override fun onSensorChanged(e: android.hardware.SensorEvent) {
+                    if (!IslandState.launcherVisible) return
+                    val tx = (-e.values[0] / 9.8f).coerceIn(-0.5f, 0.5f)
+                    val ty = (e.values[1] / 9.8f - 0.7f).coerceIn(-0.5f, 0.5f)
+                    fx += (tx - fx) * 0.12f
+                    fy += (ty - fy) * 0.12f
+                    tilt.value = Offset(fx, fy)
+                }
+
+                override fun onAccuracyChanged(s: android.hardware.Sensor?, accuracy: Int) {
+                }
+            }
+            sm.registerListener(listener, sensor, android.hardware.SensorManager.SENSOR_DELAY_UI)
+        } else {
+            tilt.value = Offset.Zero
+        }
+        onDispose {
+            if (listener != null) sm.unregisterListener(listener)
+        }
+    }
     val homeAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
 
     // Home screen "wapas aane" ka animation (app band karke ya unlock karke aane par)
@@ -969,7 +1019,7 @@ fun LauncherScreen(
         val gap = if (mode == 1) 24L * 3600_000L else 6L * 3600_000L
         val now = System.currentTimeMillis()
         if (now - prefs.getLong("wpautolast", 0L) < gap) return
-        val pool = intArrayOf(8, 9, 10, 11, 0, 1, 2, 3)
+        val pool = intArrayOf(11, 13, 14, 15, 16, 8, 9, 10, 0, 1)
         val idx = prefs.getInt("wpautoidx", 0)
         prefs.edit().putLong("wpautolast", now).putInt("wpautoidx", idx + 1).apply()
         applyNewPreset(pool[idx % pool.size])
@@ -1149,13 +1199,31 @@ fun LauncherScreen(
                     bitmap = w.full,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        if (parallaxOn) {
+                            val amp = 40.dp.toPx()
+                            scaleX = 1.12f
+                            scaleY = 1.12f
+                            translationX = tilt.value.x * amp
+                            translationY = tilt.value.y * amp
+                        }
+                    }
                 )
             }
 
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 54.dp)
+                    .onGloballyPositioned { homeOrigin = it.positionInWindow() }
                     .graphicsLayer {
+                        // Home usi icon ke upar se zoom hota hai jise tap kiya (iPhone jaisa)
+                        transformOrigin = if (LaunchAnchor.valid) {
+                            androidx.compose.ui.graphics.TransformOrigin(
+                                ((LaunchAnchor.x + LaunchAnchor.w / 2f) - homeOrigin.x) / size.width,
+                                ((LaunchAnchor.y + LaunchAnchor.h / 2f) - homeOrigin.y) / size.height
+                            )
+                        } else {
+                            androidx.compose.ui.graphics.TransformOrigin.Center
+                        }
                         scaleX = homeScale.value
                         scaleY = homeScale.value
                         alpha = homeAlpha.value
@@ -1295,13 +1363,44 @@ fun LauncherScreen(
                     }
                 }
 
-                Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.Center) {
-                    repeat(pagerState.pageCount) { i ->
-                        Box(
-                            Modifier.padding(3.dp).size(7.dp).clip(CircleShape).background(
-                                Color.White.copy(alpha = if (i == pagerState.currentPage) 1f else 0.4f)
+                // Dots par ungli rakho aur left/right ghumao: pages tezi se badalte hain (scrub)
+                var dotsScrub by remember { mutableStateOf(false) }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(14.dp))
+                            .background(if (dotsScrub) Color(0x55000000) else Color.Transparent)
+                            .pointerInput(pagerState.pageCount) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    dotsScrub = true
+                                    val total = pagerState.pageCount
+                                    var last = ((down.position.x / size.width) * total).toInt().coerceIn(0, total - 1)
+                                    scope.launch { pagerState.scrollToPage(last) }
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val c = ev.changes.firstOrNull { it.id == down.id }
+                                        if (c == null || !c.pressed) break
+                                        val i = ((c.position.x / size.width) * total).toInt().coerceIn(0, total - 1)
+                                        if (i != last) {
+                                            last = i
+                                            scope.launch { pagerState.scrollToPage(i) }
+                                        }
+                                        c.consume()
+                                    }
+                                    dotsScrub = false
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(pagerState.pageCount) { i ->
+                            Box(
+                                Modifier.padding(3.dp).size(if (dotsScrub) 9.dp else 7.dp).clip(CircleShape).background(
+                                    Color.White.copy(alpha = if (i == pagerState.currentPage) 1f else 0.4f)
+                                )
                             )
-                        )
+                        }
                     }
                 }
 
@@ -1334,6 +1433,33 @@ fun LauncherScreen(
                     Row(
                         Modifier.clip(RoundedCornerShape(if (dockStyle == 3) 50.dp else 32.dp))
                             .onGloballyPositioned { dockPos = it.positionInWindow() }
+                            .pointerInput(editing) {
+                                // Dock par: upar swipe = Search, left/right swipe = page badlo
+                                if (!editing) {
+                                    var dragX = 0f
+                                    var dragY = 0f
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            dragX = 0f
+                                            dragY = 0f
+                                        },
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            dragX += amount.x
+                                            dragY += amount.y
+                                        },
+                                        onDragEnd = {
+                                            if (dragY < -60f && kotlin.math.abs(dragY) > kotlin.math.abs(dragX)) {
+                                                searching = true
+                                            } else if (kotlin.math.abs(dragX) > 70f) {
+                                                val target = (pagerState.currentPage + (if (dragX < 0f) 1 else -1))
+                                                    .coerceIn(0, pagerState.pageCount - 1)
+                                                scope.launch { pagerState.animateScrollToPage(target) }
+                                            }
+                                        }
+                                    )
+                                }
+                            }
                             .then(
                                 when (dockStyle) {
                                     1 -> Modifier.background(Color(0xDD17191F))
@@ -1444,6 +1570,10 @@ fun LauncherScreen(
                         iconStep = n
                         prefs.edit().putInt("iconstep", n).apply()
                     },
+                    MenuEntry("Parallax wallpaper: " + (if (parallaxOn) "On" else "Off"), true) {
+                        parallaxOn = !parallaxOn
+                        prefs.edit().putBoolean("parallax", parallaxOn).apply()
+                    }
                     MenuEntry("Dock me max apps: " + dockMax, true) {
                         val n = if (dockMax >= 6) 4 else dockMax + 1
                         dockMax = n
