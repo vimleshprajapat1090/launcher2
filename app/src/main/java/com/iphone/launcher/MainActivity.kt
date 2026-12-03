@@ -969,7 +969,7 @@ fun LauncherScreen(
         val gap = if (mode == 1) 24L * 3600_000L else 6L * 3600_000L
         val now = System.currentTimeMillis()
         if (now - prefs.getLong("wpautolast", 0L) < gap) return
-        val pool = intArrayOf(0, 1, 2, 3, 5, 7, 6)
+        val pool = intArrayOf(8, 9, 10, 11, 0, 1, 2, 3)
         val idx = prefs.getInt("wpautoidx", 0)
         prefs.edit().putLong("wpautolast", now).putInt("wpautoidx", idx + 1).apply()
         applyNewPreset(pool[idx % pool.size])
@@ -1512,8 +1512,8 @@ fun LauncherScreen(
 
                 val wallEntries = buildList<MenuEntry> {
                     add(MenuEntry("Photo se wallpaper lagao") { picker.launch("image/*") })
-                    WallFx.NAMES.forEachIndexed { i, name ->
-                        add(MenuEntry("Wallpaper: " + name) { applyNewPreset(i) })
+                    WallFx.MENU_ORDER.forEach { i ->
+                        add(MenuEntry("Wallpaper: " + WallFx.NAMES[i]) { applyNewPreset(i) })
                     }
                     PRESET_NAMES.forEachIndexed { i, name ->
                         val ln = name.lowercase()

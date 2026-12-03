@@ -21,8 +21,16 @@ object WallFx {
         "Silver Ribbon (light)",
         "Deep Ocean",
         "Aurora Night",
-        "Graphite Waves"
+        "Graphite Waves",
+        "Bloom (iOS style)",
+        "Sunset Satin (iOS style)",
+        "Aqua Dream (iOS style)",
+        "Midnight Satin (iOS style, dark)",
+        "Peach Light (iOS style, light)"
     )
+
+    // Menu me pehle iOS style wale dikhte hain
+    val MENU_ORDER = listOf(8, 9, 10, 11, 12, 0, 1, 2, 3, 4, 5, 6, 7)
 
     private fun argb(a: Int, rgb: Int): Int = (a shl 24) or (rgb and 0x00FFFFFF)
 
@@ -95,10 +103,15 @@ object WallFx {
             2 -> WallArt.earthStatic(ww, hh)
             3 -> WallArt.ribbonStatic(ww, hh, false)
             4 -> WallArt.ribbonStatic(ww, hh, true)
+            8 -> WallArt.satinStatic(ww, hh, 0)
+            9 -> WallArt.satinStatic(ww, hh, 1)
+            10 -> WallArt.satinStatic(ww, hh, 2)
+            11 -> WallArt.satinStatic(ww, hh, 3)
+            12 -> WallArt.satinStatic(ww, hh, 4)
             else -> null
         }
         if (art != null) {
-            grain(art, if (index == 4) 1 else 2)
+            grain(art, if (index == 4 || index == 12) 1 else 2)
             return art
         }
         val bmp = Bitmap.createBitmap(ww, hh, Bitmap.Config.ARGB_8888)

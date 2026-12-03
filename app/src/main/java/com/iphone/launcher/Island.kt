@@ -15,6 +15,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -28,10 +32,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -72,20 +73,15 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlin.math.abs
 
 data class MediaInfo(
     val title: String,
@@ -355,81 +351,6 @@ class MediaWatcher(private val context: Context) {
     }
 }
 
-// Ek hi detector: tap, long-press, upar/neeche swipe aur side-swipe sab yahin pakde jaate hain
-suspend fun PointerInputScope.islandGestures(
-    onTap: () -> Unit,
-    onLong: () -> Unit,
-    onVSwipe: (Int) -> Unit,
-    onHSwipe: () -> Unit
-) {
-    val slop = viewConfiguration.touchSlop
-    val longMs = viewConfiguration.longPressTimeoutMillis
-    awaitPointerEventScope {
-        while (true) {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            var dx = 0f
-            var dy = 0f
-            var state = 0 // 0 = tay nahi, 1 = long-press ho gaya, 2 = swipe chal raha, 3 = kisi child ne le liya
-            var up = false
-            val finished = withTimeoutOrNull(longMs) {
-                while (state == 0 && !up) {
-                    val ev = awaitPointerEvent()
-                    val c = ev.changes.firstOrNull { it.id == down.id }
-                    if (c == null) {
-                        up = true
-                    } else if (c.isConsumed) {
-                        state = 3
-                    } else {
-                        val pc = c.positionChange()
-                        dx += pc.x
-                        dy += pc.y
-                        if (!c.pressed) {
-                            up = true
-                        } else if (abs(dx) > slop || abs(dy) > slop) {
-                            state = 2
-                        }
-                    }
-                }
-                true
-            }
-            if (state == 3) continue
-            if (finished == null) {
-                state = 1
-                onLong()
-            }
-            if (state == 0 && up) {
-                onTap()
-                continue
-            }
-            if (state == 1) {
-                while (true) {
-                    val ev = awaitPointerEvent()
-                    val c = ev.changes.firstOrNull { it.id == down.id }
-                    if (c == null || !c.pressed) break
-                }
-                continue
-            }
-            if (state == 2) {
-                while (true) {
-                    val ev = awaitPointerEvent()
-                    val c = ev.changes.firstOrNull { it.id == down.id }
-                    if (c == null) break
-                    val pc = c.positionChange()
-                    dx += pc.x
-                    dy += pc.y
-                    c.consume()
-                    if (!c.pressed) break
-                }
-                if (abs(dy) >= abs(dx)) {
-                    if (dy < -30f) onVSwipe(-1) else if (dy > 30f) onVSwipe(1)
-                } else {
-                    if (abs(dx) > 40f) onHSwipe()
-                }
-            }
-        }
-    }
-}
-
 @Composable
 fun rememberNowTick(periodMs: Long = 500L): Long {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -484,33 +405,24 @@ fun DynamicIsland(
     val ctx = LocalContext.current
     val info = if (media.dismissed) null else media.info
     var expanded by remember { mutableStateOf(false) }
-    var flip by remember { mutableStateOf(false) }
-    val haptic = LocalHapticFeedback.current
+    // Message padhte waqt island us notification ko pakad ke rakhta hai (auto-hide nahi hota)
+    var heldToast by remember { mutableStateOf<ToastInfo?>(null) }
+    val shownToast: ToastInfo? = heldToast ?: toast
+    val lastTap = remember { longArrayOf(0L) }
     val dragSum = remember { floatArrayOf(0f) }
-    val hSum = remember { floatArrayOf(0f) }
     val lastSec = remember { intArrayOf(1) }
     val recStart = IslandState.recording
     val nav = IslandState.nav
     val live = IslandEvents.live
     val event = IslandEvents.current
-    val micOn = IslandEvents.micOn
-    val camOn = IslandEvents.camOn
     val ringing = call != null && IslandCall.isRinging(call)
     val hiddenCall = call != null && IslandCall.hidden && !IslandCall.peek
 
     // 2 call, 8 event, 3 toast, 9 upar chhupa hua call, 5 recording, 4 timer, 6 nav, 7 live, 1 music
-    val present = ArrayList<Int>()
-    if (call != null) present.add(2)
-    if (recStart > 0L) present.add(5)
-    if (timer != null) present.add(4)
-    if (nav != null) present.add(6)
-    if (live != null) present.add(7)
-    if (info != null) present.add(1)
-
-    val baseMode = when {
+    val mode = when {
         call != null && ringing && !hiddenCall -> 2
         event != null -> 8
-        toast != null -> 3
+        shownToast != null -> 3
         hiddenCall -> 9
         call != null -> 2
         recStart > 0L -> 5
@@ -520,11 +432,7 @@ fun DynamicIsland(
         info != null -> 1
         else -> 0
     }
-    // Do activities ho to side-swipe se ek-doosre se badal sakte ho
-    val mode = if (flip && !ringing && present.size >= 2 && baseMode == present[0]) present[1] else baseMode
     if (mode == 0 && !showIdle) return
-
-    LaunchedEffect(present.size) { if (present.size < 2) flip = false }
 
     val callBig = mode == 2 && (ringing || expanded || IslandCall.peek)
     val big = when (mode) {
@@ -536,7 +444,7 @@ fun DynamicIsland(
     LaunchedEffect(mode) { expanded = false }
     LaunchedEffect(expanded, mode) {
         if (expanded) {
-            delay(if (mode == 2) 8000L else 5000L)
+            delay(if (mode == 2 || mode == 3) 8000L else 5000L)
             expanded = false
         }
     }
@@ -547,18 +455,37 @@ fun DynamicIsland(
         }
     }
 
+    LaunchedEffect(toast?.key) {
+        val hk = heldToast?.key
+        if (toast != null && hk != null && toast.key != hk) {
+            heldToast = null
+            expanded = false
+        }
+    }
+    LaunchedEffect(expanded) {
+        if (!expanded && heldToast != null) heldToast = null
+    }
+
     val pulse = remember { Animatable(1f) }
-    LaunchedEffect(toast?.key, event?.stamp) {
-        if (toast != null || event != null) {
+    LaunchedEffect(shownToast?.key, event?.stamp) {
+        if (shownToast != null || event != null) {
             pulse.snapTo(0.9f)
             pulse.animateTo(1f, spring(0.38f, 420f))
+        }
+    }
+
+    // Naya state aate hi island halka sa "jelly" ki tarah dabke wapas aata hai (jaise iPhone)
+    LaunchedEffect(mode) {
+        if (mode != 0) {
+            pulse.snapTo(0.94f)
+            pulse.animateTo(1f, spring(0.42f, 380f))
         }
     }
 
     val targetW: Dp = when (mode) {
         1 -> if (expanded) 320.dp else 200.dp
         2 -> if (callBig) 340.dp else 214.dp
-        3 -> 320.dp
+        3 -> if (expanded) 340.dp else 320.dp
         4 -> if (expanded) 330.dp else 200.dp
         5 -> 168.dp
         6 -> 230.dp
@@ -570,8 +497,8 @@ fun DynamicIsland(
     val targetH: Dp = when (mode) {
         1 -> if (expanded) 124.dp else 36.dp
         2 -> if (callBig) 132.dp else 36.dp
-        3 -> 88.dp
-        4 -> if (expanded) 136.dp else 36.dp
+        3 -> if (expanded) 158.dp else 88.dp
+        4 -> if (expanded) 118.dp else 36.dp
         5 -> 34.dp
         6 -> 36.dp
         7 -> if (expanded) 120.dp else 36.dp
@@ -590,17 +517,36 @@ fun DynamicIsland(
     val radius = minOf(ph / 2, 36.dp)
 
     // Do cheezein ek saath chal rahi hon to chhota gola (iPhone ki tarah) side me aata hai
+    val present = ArrayList<Int>()
+    if (call != null) present.add(2)
+    if (recStart > 0L) present.add(5)
+    if (timer != null) present.add(4)
+    if (nav != null) present.add(6)
+    if (live != null) present.add(7)
+    if (info != null) present.add(1)
     val canSplit = !big && (mode == 1 || mode == 2 || mode == 4 || mode == 5 || mode == 6 || mode == 7)
-    val secondary: Int? = if (canSplit && present.size >= 2) present.firstOrNull { it != mode } else null
+    val myIdx = present.indexOf(mode)
+    val secondary: Int? = if (canSplit && myIdx >= 0 && myIdx + 1 < present.size) present[myIdx + 1] else null
     if (secondary != null) lastSec[0] = secondary
     val side by animateDpAsState(if (secondary != null) 44.dp else 0.dp, spring<Dp>(0.7f, 400f), label = "islandSide")
-    val pvW by animateDpAsState(if (micOn || camOn) 16.dp else 0.dp, spring<Dp>(0.7f, 400f), label = "islandPv")
 
     val sendIntent: (android.app.PendingIntent?) -> Unit = { pi ->
         try {
             pi?.send()
         } catch (e: Exception) {
         }
+    }
+
+    val openToast: () -> Unit = {
+        sendIntent(shownToast?.intent)
+        heldToast = null
+        expanded = false
+        IslandState.toast = null
+    }
+    val closeToast: () -> Unit = {
+        heldToast = null
+        expanded = false
+        IslandState.toast = null
     }
 
     val onTap: () -> Unit = {
@@ -612,8 +558,18 @@ fun DynamicIsland(
                 if (!ringing && !IslandCall.peek) expanded = !expanded
             }
             3 -> {
-                sendIntent(toast?.intent)
-                IslandState.toast = null
+                // 1 tap = poora message padho (island bada), 2 tap (jaldi) = app/chat seedha khol do
+                val now = System.currentTimeMillis()
+                if (now - lastTap[0] < 380L) {
+                    lastTap[0] = 0L
+                    openToast()
+                } else {
+                    lastTap[0] = now
+                    if (!expanded) {
+                        heldToast = shownToast
+                        expanded = true
+                    }
+                }
             }
             4 -> {
                 if (expanded) {
@@ -657,7 +613,7 @@ fun DynamicIsland(
                         IslandCall.peek = false
                     }
                 }
-                3 -> IslandState.toast = null
+                3 -> closeToast()
                 4, 7 -> if (expanded) expanded = false
                 8 -> IslandEvents.current = null
                 else -> {}
@@ -677,42 +633,34 @@ fun DynamicIsland(
     }
 
     val onLong: () -> Unit = {
-        if (mode == 0 && showIdle) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            SiriGlow.trigger(ctx)
-        } else if (!expanded && (mode == 1 || mode == 4 || mode == 7 || (mode == 2 && !ringing && !IslandCall.peek))) {
-            // touch-and-hold se Island khulta hai (iPhone jaisa)
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            expanded = true
-        }
-        Unit
-    }
-
-    val onHSwipe: () -> Unit = {
-        if (expanded && (mode == 1 || mode == 4 || mode == 7 || (mode == 2 && !ringing))) {
-            expanded = false
-        } else if (canSplit && present.size >= 2) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            flip = !flip
-        }
+        if (mode == 0 && showIdle) SiriGlow.trigger(ctx)
         Unit
     }
 
     val tapRef by rememberUpdatedState(onTap)
     val swipeRef by rememberUpdatedState(onSwipe)
     val longRef by rememberUpdatedState(onLong)
-    val hswipeRef by rememberUpdatedState(onHSwipe)
 
     Row(verticalAlignment = Alignment.Top) {
-        Spacer(Modifier.width(side + pvW))
+        Spacer(Modifier.width(side))
         Box(
             Modifier.width(ow).height(oh)
                 .pointerInput(Unit) {
-                    islandGestures(
-                        onTap = { tapRef() },
-                        onLong = { longRef() },
-                        onVSwipe = { d -> swipeRef(d) },
-                        onHSwipe = { hswipeRef() }
+                    detectVerticalDragGestures(
+                        onDragStart = { dragSum[0] = 0f },
+                        onDragEnd = {
+                            val d = dragSum[0]
+                            dragSum[0] = 0f
+                            if (d < -30f) swipeRef(-1) else if (d > 30f) swipeRef(1)
+                        },
+                        onDragCancel = { dragSum[0] = 0f },
+                        onVerticalDrag = { _, dy -> dragSum[0] += dy }
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onLongPress = { longRef() },
+                        onTap = { tapRef() }
                     )
                 },
             contentAlignment = Alignment.TopCenter
@@ -724,11 +672,7 @@ fun DynamicIsland(
                         scaleY = pulse.value
                     }
                     .clip(RoundedCornerShape(radius))
-                    .background(Color.Black)
-                    .then(
-                        if (big) Modifier.border(0.6.dp, Color(0x26FFFFFF), RoundedCornerShape(radius))
-                        else Modifier
-                    ),
+                    .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
                 // Content hamesha final size par bichha rehta hai; island badhte waqt wo andar se khulta dikhta hai
@@ -748,9 +692,7 @@ fun DynamicIsland(
                             2 -> if (call != null) {
                                 if (b) CallBig(call, ringing) else CallCompact(call)
                             }
-                            3 -> if (toast != null) {
-                                if (toast.key.startsWith("battery")) BatteryToast(toast) else ToastContent(toast)
-                            }
+                            3 -> if (shownToast != null) ToastContent(shownToast, expanded, openToast, closeToast)
                             4 -> if (timer != null) {
                                 if (b) TimerBig(timer) else TimerContent(timer)
                             }
@@ -775,83 +717,6 @@ fun DynamicIsland(
                 exit = scaleOut(tween(160)) + fadeOut(tween(160))
             ) {
                 SplitBubble(lastSec[0], info, timer, nav, live)
-            }
-        }
-        Box(Modifier.width(pvW).height(36.dp)) {
-            if (micOn || camOn) PrivacyDots(micOn, camOn)
-        }
-    }
-}
-
-@Composable
-fun PrivacyDots(mic: Boolean, cam: Boolean) {
-    Column(
-        Modifier.fillMaxHeight().padding(start = 6.dp),
-        verticalArrangement = Arrangement.Center
-    ) {
-        if (cam) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF30D158)))
-        }
-        if (cam && mic) Spacer(Modifier.size(3.dp))
-        if (mic) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFFF9F0A)))
-        }
-    }
-}
-
-@Composable
-fun ToggleChip(label: String, on: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.clip(RoundedCornerShape(50))
-            .background(if (on) Color.White else Color(0xFF3A3A3C))
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    ) {
-        Text(
-            label,
-            color = if (on) Color.Black else Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-fun BatteryToast(t: ToastInfo) {
-    val pct = t.text.filter { it.isDigit() }.take(3).toIntOrNull()?.coerceIn(0, 100) ?: 0
-    val low = t.title.contains("low", ignoreCase = true)
-    val col = if (low) Color(0xFFFF453A) else Color(0xFF30D158)
-    val fill = remember(t.key) { Animatable(0f) }
-    LaunchedEffect(t.key) { fill.animateTo(pct / 100f, tween(900)) }
-    Row(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column {
-            Text(t.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(t.text, color = Color(0xFF8E8E93), fontSize = 12.sp, maxLines = 1)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(pct.toString() + "%", color = col, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(10.dp))
-            Canvas(Modifier.size(width = 50.dp, height = 26.dp)) {
-                val bw = size.width - 5.dp.toPx()
-                val bh = size.height
-                val pad = 3.dp.toPx()
-                drawRoundRect(
-                    Color(0x66FFFFFF), Offset.Zero, Size(bw, bh), CornerRadius(7.dp.toPx()),
-                    style = Stroke(2.dp.toPx())
-                )
-                val fw = (bw - 2f * pad) * fill.value
-                if (fw > 0f) {
-                    drawRoundRect(col, Offset(pad, pad), Size(fw, bh - 2f * pad), CornerRadius(4.dp.toPx()))
-                }
-                drawRoundRect(
-                    Color(0x66FFFFFF), Offset(bw + 1.dp.toPx(), bh * 0.3f),
-                    Size(3.dp.toPx(), bh * 0.4f), CornerRadius(1.5.dp.toPx())
-                )
             }
         }
     }
@@ -942,13 +807,26 @@ fun RingGlow() {
 fun TimerContent(t: TimerInfo) {
     val now = rememberNowTick(500L)
     val ms = timerMs(t, now)
-    val frac = timerFraction(t, ms)
-    val orange = Color(0xFFFF9F0A)
+    val frac by animateFloatAsState(timerFraction(t, ms), tween(500, easing = LinearEasing), label = "timerFrac")
+    val urgent = t.countDown && ms > 0L && ms <= 10000L
+    val urgentTr = rememberInfiniteTransition(label = "timerUrgent")
+    val urgentScale by urgentTr.animateFloat(
+        1f,
+        if (urgent) 1.16f else 1f,
+        infiniteRepeatable(tween(450), RepeatMode.Reverse),
+        label = "timerUrgentScale"
+    )
+    val orange = if (urgent) Color(0xFFFF453A) else Color(0xFFFF9F0A)
     Row(
         Modifier.fillMaxSize().padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Canvas(Modifier.size(20.dp)) { drawRingArc(orange, frac, 4f) }
+        Canvas(
+            Modifier.size(20.dp).graphicsLayer {
+                scaleX = urgentScale
+                scaleY = urgentScale
+            }
+        ) { drawRingArc(orange, frac, 4f) }
         Text(
             t.title,
             color = Color.White,
@@ -965,43 +843,38 @@ fun TimerContent(t: TimerInfo) {
 fun TimerBig(t: TimerInfo) {
     val now = rememberNowTick(500L)
     val ms = timerMs(t, now)
-    val frac = timerFraction(t, ms)
-    val orange = Color(0xFFFF9F0A)
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+    val frac by animateFloatAsState(timerFraction(t, ms), tween(500, easing = LinearEasing), label = "timerFracBig")
+    val urgent = t.countDown && ms > 0L && ms <= 10000L
+    val urgentTr = rememberInfiniteTransition(label = "timerUrgentBig")
+    val urgentScale by urgentTr.animateFloat(
+        1f,
+        if (urgent) 1.08f else 1f,
+        infiniteRepeatable(tween(450), RepeatMode.Reverse),
+        label = "timerUrgentBigScale"
+    )
+    val orange = if (urgent) Color(0xFFFF453A) else Color(0xFFFF9F0A)
+    Row(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text(
-                    t.title,
-                    color = Color(0xFF8E8E93),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(fmtDur(ms), color = orange, fontSize = 34.sp, fontWeight = FontWeight.Light)
-            }
-            Canvas(Modifier.size(58.dp)) { drawRingArc(orange, frac, 9f) }
-        }
-        if (t.actions.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                t.actions.take(3).forEach { a ->
-                    ToggleChip(a.title, false) {
-                        try {
-                            a.intent?.send()
-                        } catch (e: Exception) {
-                        }
-                    }
-                }
-            }
-        } else {
+        Column {
+            Text(
+                t.title,
+                color = Color(0xFF8E8E93),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(fmtDur(ms), color = orange, fontSize = 36.sp, fontWeight = FontWeight.Light)
             Text("Tap karke app kholo", color = Color(0xFF636366), fontSize = 11.sp)
         }
+        Canvas(
+            Modifier.size(64.dp).graphicsLayer {
+                scaleX = urgentScale
+                scaleY = urgentScale
+            }
+        ) { drawRingArc(orange, frac, 9f) }
     }
 }
 
@@ -1101,14 +974,20 @@ fun CompactMusic(info: MediaInfo) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         ArtImage(info, 24)
-        Text(
-            info.title,
-            color = Color.White,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
-        )
+        Crossfade(
+            targetState = info.title,
+            animationSpec = tween(300),
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            label = "songTitle"
+        ) { tt ->
+            Text(
+                tt,
+                color = Color.White,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         EqBars(info.playing, if (info.playing) Color(0xFFFF9F0A) else Color(0xFF8E8E93))
     }
 }
@@ -1117,11 +996,31 @@ fun CompactMusic(info: MediaInfo) {
 fun CallCompact(call: CallInfo) {
     val dur = rememberCallTime()
     val green = Color(0xFF30D158)
+    val ringingNow = IslandCall.isRinging(call)
+    val ringTr = rememberInfiniteTransition(label = "callRing")
+    val ringRot by ringTr.animateFloat(
+        if (ringingNow) -12f else 0f,
+        if (ringingNow) 12f else 0f,
+        infiniteRepeatable(tween(110), RepeatMode.Reverse),
+        label = "callRot"
+    )
+    val ringPulse by ringTr.animateFloat(
+        1f,
+        if (ringingNow) 1.18f else 1f,
+        infiniteRepeatable(tween(500), RepeatMode.Reverse),
+        label = "callPulse"
+    )
     Row(
         Modifier.fillMaxSize().padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Canvas(Modifier.size(18.dp)) { iconPhone(green) }
+        Canvas(
+            Modifier.size(18.dp).graphicsLayer {
+                rotationZ = ringRot
+                scaleX = ringPulse
+                scaleY = ringPulse
+            }
+        ) { iconPhone(green) }
         Text(
             call.title,
             color = Color.White,
@@ -1162,6 +1061,13 @@ fun CallBig(call: CallInfo, ringing: Boolean) {
     val green = Color(0xFF30D158)
     val red = Color(0xFFFF3B30)
     val initial = call.title.trim().firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "#"
+    val avTr = rememberInfiniteTransition(label = "avatar")
+    val avScale by avTr.animateFloat(
+        1f,
+        if (ringing) 1.10f else 1f,
+        infiniteRepeatable(tween(650), RepeatMode.Reverse),
+        label = "avatarScale"
+    )
     Box(Modifier.fillMaxSize()) {
         if (ringing) RingGlow()
         Column(
@@ -1170,7 +1076,12 @@ fun CallBig(call: CallInfo, ringing: Boolean) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(Color(0xFF3A3A3C)),
+                    Modifier.size(40.dp)
+                        .graphicsLayer {
+                            scaleX = avScale
+                            scaleY = avScale
+                        }
+                        .clip(CircleShape).background(Color(0xFF3A3A3C)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(initial, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -1198,60 +1109,25 @@ fun CallBig(call: CallInfo, ringing: Boolean) {
                 }
                 if (!ringing) EqBars(true, green)
             }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (ringing) {
-                    if (call.actions.isEmpty()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                if (call.actions.isEmpty()) {
+                    if (ringing) {
                         CallPill(red, "Decline", 1) { endCall(ctx) }
                         CallPill(green, "Answer", 2) { answerCall(ctx) }
                     } else {
-                        call.actions.take(3).forEach { a ->
-                            val t = a.title.lowercase()
-                            val bad = t.contains("decline") || t.contains("reject") || t.contains("hang") ||
-                                t.contains("end") || t.contains("disconnect") || t.contains("cut")
-                            val good = t.contains("answer") || t.contains("accept")
-                            CallPill(if (bad) red else green, a.title, if (bad) 1 else if (good) 2 else 0) {
-                                try {
-                                    a.intent?.send()
-                                } catch (e: Exception) {
-                                }
-                            }
-                        }
+                        CallPill(red, "End call", 1) { endCall(ctx) }
                     }
                 } else {
-                    val am = remember { ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-                    var muted by remember { mutableStateOf(am.isMicrophoneMute) }
-                    var spk by remember { mutableStateOf(am.isSpeakerphoneOn) }
-                    ToggleChip("Mute", muted) {
-                        try {
-                            am.isMicrophoneMute = !muted
-                            muted = !muted
-                        } catch (e: Exception) {
-                        }
-                    }
-                    ToggleChip("Speaker", spk) {
-                        try {
-                            am.isSpeakerphoneOn = !spk
-                            spk = !spk
-                        } catch (e: Exception) {
-                        }
-                    }
-                    val hang = call.actions.firstOrNull {
-                        val t = it.title.lowercase()
-                        t.contains("hang") || t.contains("end") || t.contains("disconnect")
-                    }
-                    CallPill(red, "End", 1) {
-                        val pi = hang?.intent
-                        if (pi != null) {
+                    call.actions.take(3).forEach { a ->
+                        val t = a.title.lowercase()
+                        val bad = t.contains("decline") || t.contains("reject") || t.contains("hang") ||
+                            t.contains("end") || t.contains("disconnect") || t.contains("cut")
+                        val good = t.contains("answer") || t.contains("accept")
+                        CallPill(if (bad) red else green, a.title, if (bad) 1 else if (good) 2 else 0) {
                             try {
-                                pi.send()
+                                a.intent?.send()
                             } catch (e: Exception) {
                             }
-                        } else {
-                            endCall(ctx)
                         }
                     }
                 }
@@ -1268,49 +1144,119 @@ fun CallBig(call: CallInfo, ringing: Boolean) {
 }
 
 @Composable
-fun ToastContent(t: ToastInfo) {
-    Row(
-        Modifier.fillMaxSize().padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (t.icon != null) {
-            Image(
-                bitmap = t.icon,
-                contentDescription = null,
-                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
-            )
+fun ToastContent(t: ToastInfo, open: Boolean, onOpen: () -> Unit, onClose: () -> Unit) {
+    if (!open) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (t.icon != null) {
+                Image(
+                    bitmap = t.icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
+                )
+            }
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(
+                    t.title,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    t.text,
+                    color = Color(0xFFB0B0B5),
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(
-                t.title,
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+    } else {
+        Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (t.icon != null) {
+                    Image(
+                        bitmap = t.icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(
+                    t.title,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
                 t.text,
-                color = Color(0xFFB0B0B5),
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                color = Color(0xFFD1D1D6),
+                fontSize = 13.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(top = 6.dp)
             )
+            Row(Modifier.fillMaxWidth().height(34.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .clip(RoundedCornerShape(17.dp))
+                        .background(Color(0xFF2C2C2E))
+                        .clickable { onClose() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Hatao", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .clip(RoundedCornerShape(17.dp))
+                        .background(Color(0xFF30D158))
+                        .clickable { onOpen() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Kholo", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }
 
 @Composable
 fun ArtImage(info: MediaInfo, sizeDp: Int) {
+    // Music rukne par art chhota ho jata hai, chalne par wapas bada (jaise iPhone)
+    val artScale by animateFloatAsState(
+        if (info.playing) 1f else 0.86f,
+        spring(0.55f, 260f),
+        label = "artScale"
+    )
     if (info.art != null) {
         Image(
             bitmap = info.art,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.size(sizeDp.dp).clip(RoundedCornerShape(8.dp))
+            modifier = Modifier.size(sizeDp.dp)
+                .graphicsLayer {
+                    scaleX = artScale
+                    scaleY = artScale
+                }
+                .clip(RoundedCornerShape(8.dp))
         )
     } else {
-        Box(Modifier.size(sizeDp.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A3A3C)))
+        Box(
+            Modifier.size(sizeDp.dp)
+                .graphicsLayer {
+                    scaleX = artScale
+                    scaleY = artScale
+                }
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF3A3A3C))
+        )
     }
 }
 
@@ -1323,14 +1269,16 @@ fun ExpandedMusic(info: MediaInfo, media: MediaWatcher) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ArtImage(info, 48)
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(
-                    info.title,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Crossfade(targetState = info.title, animationSpec = tween(300), label = "songTitleBig") { tt ->
+                    Text(
+                        tt,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
                     info.artist,
                     color = Color(0xFF8E8E93),
@@ -1356,8 +1304,21 @@ fun ExpandedMusic(info: MediaInfo, media: MediaWatcher) {
 
 @Composable
 fun PlayerIcon(kind: Int, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        if (pressed) 0.78f else 1f,
+        spring(0.5f, 500f),
+        label = "iconPress"
+    )
     Canvas(
-        Modifier.size(36.dp).clickable { onClick() }.padding(6.dp)
+        Modifier.size(36.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clickable(interactionSource = src, indication = null) { onClick() }
+            .padding(6.dp)
     ) {
         val w = size.width
         val h = size.height

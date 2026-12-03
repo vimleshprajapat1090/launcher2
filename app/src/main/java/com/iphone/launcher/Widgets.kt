@@ -106,6 +106,7 @@ val WIDGET_CATALOG = listOf(
     "week" to "Week (hafta ek nazar me)",
     "memory" to "RAM (memory)",
     "stack" to "Smart Stack (swipe karke badlo)",
+    "wstack" to "Widget Stack (upar/neeche swipe: Date, Weather, Battery, Rings...)",
     "rings" to "Rings (Battery, Storage, RAM)",
     "batteries" to "Batteries (3 gol, chaudi)",
     "stocks" to "Stocks (Nifty, Sensex, Bitcoin)",
@@ -909,6 +910,7 @@ fun WidgetBody(
             }
         }
         "stack" -> SmartStackBody(data, weather, battery, media, notes, onNotes, onWeatherClick)
+        "wstack" -> WStackBody(data, weather, battery, media, notes, onNotes, onWeatherClick)
         "storage" -> StorageBody()
         "week" -> WeekBody()
         "memory" -> MemoryBody()

@@ -33,6 +33,11 @@ class LiveWallService : WallpaperService() {
         @Volatile private var nebula: Bitmap? = null
         @Volatile private var building = false
 
+        // iOS style satin live: frame alag thread me bante hain (chhote size me), canvas bas bada karke dikhata hai
+        @Volatile private var satinFrame: Bitmap? = null
+        @Volatile private var worker: Thread? = null
+        @Volatile private var alive = true
+
         // twinkling stars (Deep Space Live)
         private val starCount = 230
         private val sx = FloatArray(starCount)
@@ -79,7 +84,10 @@ class LiveWallService : WallpaperService() {
         override fun onVisibilityChanged(v: Boolean) {
             visible = v
             Choreographer.getInstance().removeFrameCallback(frame)
-            if (v) Choreographer.getInstance().postFrameCallback(frame)
+            if (v) {
+                Choreographer.getInstance().postFrameCallback(frame)
+                startWorker()
+            }
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
@@ -89,6 +97,7 @@ class LiveWallService : WallpaperService() {
         }
 
         override fun onDestroy() {
+            alive = false
             visible = false
             Choreographer.getInstance().removeFrameCallback(frame)
             super.onDestroy()
@@ -122,6 +131,48 @@ class LiveWallService : WallpaperService() {
             }
         }
 
+        private fun currentKind(): Int =
+            getSharedPreferences("launcher", Context.MODE_PRIVATE).getInt("syslive", 1)
+
+        private fun startWorker() {
+            if (worker != null) return
+            val th = Thread {
+                val startNs = System.nanoTime()
+                while (alive) {
+                    try {
+                        val kind = currentKind()
+                        if (visible && kind >= 4 && w > 0 && h > 0) {
+                            val idx = when (kind) {
+                                4 -> 0
+                                5 -> 1
+                                else -> 3
+                            }
+                            val lw = w / 8
+                            val lh = h / 8
+                            val sec = (System.nanoTime() - startNs) / 1000000000f
+                            val t = (sec % 36f) / 36f * 2f * PI.toFloat()
+                            val px = WallArt.satinPixels(lw, lh, WallArt.SATIN[idx], t)
+                            satinFrame = Bitmap.createBitmap(px, lw, lh, Bitmap.Config.ARGB_8888)
+                            Thread.sleep(40L)
+                        } else {
+                            Thread.sleep(250L)
+                        }
+                    } catch (e: InterruptedException) {
+                        return@Thread
+                    } catch (e: Throwable) {
+                        try {
+                            Thread.sleep(500L)
+                        } catch (e2: InterruptedException) {
+                            return@Thread
+                        }
+                    }
+                }
+            }
+            th.priority = Thread.MIN_PRIORITY
+            worker = th
+            th.start()
+        }
+
         private fun ensureNebula() {
             if (nebula != null || building) return
             building = true
@@ -138,11 +189,19 @@ class LiveWallService : WallpaperService() {
         }
 
         private fun paintScene(c: Canvas) {
-            val kind = getSharedPreferences("launcher", Context.MODE_PRIVATE).getInt("syslive", 1)
+            val kind = currentKind()
             val fw = w.toFloat()
             val fh = h.toFloat()
             val t = (((System.currentTimeMillis() - startMs) % 24000L).toFloat() / 24000f) * 2f * PI.toFloat()
             when (kind) {
+                4, 5, 6 -> {
+                    c.drawColor(0xFF05050A.toInt())
+                    val sb = satinFrame
+                    if (sb != null) {
+                        dst.set(0f, 0f, fw, fh)
+                        c.drawBitmap(sb, null, dst, bmpPaint)
+                    }
+                }
                 2 -> deepSpace(c, fw, fh, t)
                 3 -> {
                     c.drawColor(0xFFECEEF3.toInt())

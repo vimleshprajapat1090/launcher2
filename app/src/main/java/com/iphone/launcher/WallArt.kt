@@ -21,7 +21,10 @@ import kotlin.math.sqrt
 
 // Asli (detail wale) wallpapers: Nebula, Moon, Earth, Silk Ribbon. Static aur live dono yahin se bante hain.
 object WallArt {
-    val LIVE_NAMES = listOf("Silk Ribbon Live", "Deep Space Live", "Silver Ribbon Live (light)")
+    val LIVE_NAMES = listOf(
+        "Silk Ribbon Live", "Deep Space Live", "Silver Ribbon Live (light)",
+        "Bloom Live (iOS style)", "Sunset Live (iOS style)", "Midnight Live (iOS style)"
+    )
 
     // ---------- noise ----------
     private fun hash(ix: Int, iy: Int, seed: Int): Float {
@@ -241,6 +244,119 @@ object WallArt {
             }
         }
         return toBitmap(px, lw, lh)
+    }
+
+    // ---------- iOS style smooth satin gradients ----------
+    class SatinP(
+        val seed: Int, val o: Float, val warp: Float, val wm: Float, val bump: Float, val shin: Float,
+        val spec: Float, val amb: Float, val dif: Float, val hn: Float,
+        val waves: Array<FloatArray>, val cf: Float, val ct: Float, val cw: Float, val cp: Float,
+        val stops: Array<IntArray>
+    )
+
+    // 0 Bloom, 1 Sunset, 2 Aqua, 3 Midnight (dark), 4 Peach (light)
+    val SATIN: Array<SatinP> = arrayOf(
+        SatinP(3, 1.0f, 0.6f, 1.2f, 0.09f, 14f, 0.30f, 0.62f, 0.55f, 1.6f,
+            arrayOf(floatArrayOf(0.9f, 2.6f, 1.0f, 0.3f), floatArrayOf(0.55f, 4.2f, 2.0f, 1.7f), floatArrayOf(0.25f, 6.5f, 0.5f, 4.0f)),
+            2.3f, 1.15f, 1.0f, 0.6f,
+            arrayOf(intArrayOf(14, 20, 110), intArrayOf(60, 70, 215), intArrayOf(140, 100, 235), intArrayOf(235, 120, 200), intArrayOf(255, 175, 150))),
+        SatinP(7, 2.3f, 0.6f, 1.2f, 0.09f, 16f, 0.30f, 0.60f, 0.55f, 1.6f,
+            arrayOf(floatArrayOf(0.9f, 2.4f, 1.2f, 0.9f), floatArrayOf(0.55f, 4.0f, 2.6f, 2.7f), floatArrayOf(0.25f, 6.2f, 0.2f, 1.0f)),
+            2.2f, 0.7f, 1.0f, 2.0f,
+            arrayOf(intArrayOf(40, 10, 80), intArrayOf(140, 30, 160), intArrayOf(235, 60, 130), intArrayOf(255, 125, 80), intArrayOf(255, 195, 125))),
+        SatinP(11, 4.1f, 0.6f, 1.2f, 0.09f, 16f, 0.30f, 0.62f, 0.55f, 1.6f,
+            arrayOf(floatArrayOf(0.9f, 2.5f, 0.8f, 2.0f), floatArrayOf(0.55f, 4.1f, 2.1f, 0.4f), floatArrayOf(0.25f, 6.4f, 1.0f, 3.3f)),
+            2.4f, 1.3f, 1.0f, 1.2f,
+            arrayOf(intArrayOf(5, 35, 90), intArrayOf(10, 115, 185), intArrayOf(50, 190, 210), intArrayOf(130, 150, 245), intArrayOf(195, 135, 245))),
+        SatinP(5, 6.2f, 0.6f, 1.2f, 0.09f, 18f, 0.20f, 0.30f, 0.80f, 1.6f,
+            arrayOf(floatArrayOf(0.9f, 2.5f, 1.0f, 0.6f), floatArrayOf(0.55f, 4.2f, 2.4f, 2.2f), floatArrayOf(0.25f, 6.3f, 0.3f, 3.5f)),
+            2.2f, 0.95f, 1.0f, 0.3f,
+            arrayOf(intArrayOf(2, 2, 12), intArrayOf(20, 18, 85), intArrayOf(85, 50, 200), intArrayOf(195, 80, 205), intArrayOf(255, 135, 155))),
+        SatinP(9, 3.3f, 0.6f, 1.2f, 0.07f, 14f, 0.06f, 0.85f, 0.25f, 1.6f,
+            arrayOf(floatArrayOf(0.9f, 2.8f, 1.1f, 0.5f), floatArrayOf(0.55f, 4.8f, 2.3f, 2.0f), floatArrayOf(0.25f, 7.2f, 0.4f, 3.1f)),
+            2.2f, 1.0f, 1.0f, 1.0f,
+            arrayOf(intArrayOf(205, 215, 255), intArrayOf(235, 205, 250), intArrayOf(255, 200, 225), intArrayOf(255, 215, 200), intArrayOf(255, 235, 205)))
+    )
+
+    private val SAT_TM = floatArrayOf(1f, -1f, 2f)
+
+    private fun satinH(p: SatinP, u: Float, v: Float, t: Float, wc: FloatArray, ws: FloatArray, out: FloatArray): Float {
+        val wv = fbm(u * 1.2f + p.o, v * 1.2f + p.o * 0.7f, p.seed, 3) * p.warp
+        out[0] = wv
+        var h = 0f
+        for (k in p.waves.indices) {
+            val w = p.waves[k]
+            h += w[0] * sin(w[1] * (u * wc[k] + v * ws[k]) + wv * p.wm + w[3] + t * SAT_TM[k])
+        }
+        return h
+    }
+
+    // lw x lh chhota (smooth) image; t = 0..2pi (live me badalta hai, static me 0)
+    fun satinPixels(lw: Int, lh: Int, p: SatinP, t: Float): IntArray {
+        val px = IntArray(lw * lh)
+        val nw = p.waves.size
+        val wc = FloatArray(nw)
+        val ws = FloatArray(nw)
+        for (k in 0 until nw) {
+            wc[k] = cos(p.waves[k][2])
+            ws[k] = sin(p.waves[k][2])
+        }
+        val e = 0.004f
+        val out = FloatArray(1)
+        val lx = -0.4511f
+        val ly = -0.5514f
+        val lz = 0.7018f
+        val hx0 = -0.2445f
+        val hy0 = -0.2989f
+        val hz0 = 0.9224f
+        val cct = cos(p.ct)
+        val sct = sin(p.ct)
+        val n = p.stops.size
+        val fw = lw.toFloat()
+        for (y in 0 until lh) {
+            val v = y / fw
+            val vy = y.toFloat() / lh - 0.5f
+            for (x in 0 until lw) {
+                val u = x / fw
+                val h = satinH(p, u, v, t, wc, ws, out)
+                val wv = out[0]
+                val hxv = satinH(p, u + e, v, t, wc, ws, out)
+                val hyv = satinH(p, u, v + e, t, wc, ws, out)
+                val dx = (hxv - h) / e
+                val dy = (hyv - h) / e
+                val nxr = -dx * p.bump
+                val nyr = -dy * p.bump
+                val inv = 1f / sqrt(nxr * nxr + nyr * nyr + 1f)
+                val nx = nxr * inv
+                val ny = nyr * inv
+                val nz = inv
+                val diff = (nx * lx + ny * ly + nz * lz).coerceIn(0f, 1f)
+                val sp = (nx * hx0 + ny * hy0 + nz * hz0).coerceIn(0f, 1f).pow(p.shin)
+                val sv = 0.5f + 0.5f * sin(p.cf * (u * cct + v * sct) + wv * p.cw + p.cp + t)
+                val sc = (sv * 0.75f + 0.25f * (0.5f + 0.5f * h / p.hn)).coerceIn(0f, 1f)
+                val pos = sc * (n - 1)
+                val i = min(pos.toInt(), n - 2)
+                var f = pos - i
+                f = f * f * (3f - 2f * f)
+                val a = p.stops[i]
+                val b = p.stops[i + 1]
+                val lit = p.amb + p.dif * diff
+                val vg = 1f - 0.35f * ((u - 0.5f) * (u - 0.5f) * 2f + vy * vy * 1.4f)
+                val sa = sp * p.spec * 255f
+                val r = ((a[0] * (1f - f) + b[0] * f) * lit + sa) * vg
+                val g = ((a[1] * (1f - f) + b[1] * f) * lit + sa) * vg
+                val bl = ((a[2] * (1f - f) + b[2] * f) * lit + sa) * vg
+                px[y * lw + x] = pack(r, g, bl)
+            }
+        }
+        return px
+    }
+
+    fun satinStatic(w: Int, h: Int, index: Int): Bitmap {
+        val p = SATIN[index.coerceIn(0, SATIN.size - 1)]
+        val lw = w / 4
+        val lh = h / 4
+        return upscale(toBitmap(satinPixels(lw, lh, p, 0f), lw, lh), w, h)
     }
 
     // ---------- Stars ----------
