@@ -92,18 +92,20 @@ fun WStackBody(
         derivedStateOf { if (drag.value < 0f) -1 else if (drag.value > 0f) 1 else 0 }
     }
 
+    // NOTE: pointerInput(Unit) ek hi baar banta hai, isliye yahan purani "cur" nahi, har baar taza index padhte hain
     fun settle() {
         scope.launch {
             val h = heightPx
             val v = drag.value
             val count = WStackStore.items.size.coerceAtLeast(1)
+            val now = if (index >= count) 0 else index
             if (v < -h * 0.22f) {
                 drag.animateTo(-h, tween(180))
-                index = (cur + 1) % count
+                index = (now + 1) % count
                 drag.snapTo(0f)
             } else if (v > h * 0.22f) {
                 drag.animateTo(h, tween(180))
-                index = (cur + count - 1) % count
+                index = (now + count - 1) % count
                 drag.snapTo(0f)
             } else {
                 drag.animateTo(0f, spring(0.7f, 400f))

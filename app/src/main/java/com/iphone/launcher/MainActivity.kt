@@ -1019,7 +1019,7 @@ fun LauncherScreen(
         val gap = if (mode == 1) 24L * 3600_000L else 6L * 3600_000L
         val now = System.currentTimeMillis()
         if (now - prefs.getLong("wpautolast", 0L) < gap) return
-        val pool = intArrayOf(11, 13, 14, 15, 16, 8, 9, 10, 0, 1)
+        val pool = intArrayOf(17, 18, 19, 20, 21, 22, 11, 13, 14, 15, 16)
         val idx = prefs.getInt("wpautoidx", 0)
         prefs.edit().putLong("wpautolast", now).putInt("wpautoidx", idx + 1).apply()
         applyNewPreset(pool[idx % pool.size])
@@ -1651,7 +1651,8 @@ fun LauncherScreen(
                             ln.contains("space") || ln.contains("mesh") || ln.contains("ember")
                         if (!bad) add(MenuEntry("Wallpaper: " + name) { applyPreset(i) })
                     }
-                    WallArt.LIVE_NAMES.forEachIndexed { i, name ->
+                    WallArt.LIVE_MENU.forEach { i ->
+                        val name = WallArt.LIVE_NAMES[i]
                         add(MenuEntry("Live wallpaper (lock screen bhi): " + name) {
                             prefs.edit().putInt("syslive", i + 1).apply()
                             try {
