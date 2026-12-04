@@ -1573,7 +1573,7 @@ fun LauncherScreen(
                     MenuEntry("Parallax wallpaper: " + (if (parallaxOn) "On" else "Off"), true) {
                         parallaxOn = !parallaxOn
                         prefs.edit().putBoolean("parallax", parallaxOn).apply()
-                    }
+                    },
                     MenuEntry("Dock me max apps: " + dockMax, true) {
                         val n = if (dockMax >= 6) 4 else dockMax + 1
                         dockMax = n
