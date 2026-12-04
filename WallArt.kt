@@ -10,6 +10,7 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import java.util.Random
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
@@ -21,6 +22,8 @@ import kotlin.math.sqrt
 
 // Asli (detail wale) wallpapers: Nebula, Moon, Earth, Silk Ribbon. Static aur live dono yahin se bante hain.
 object WallArt {
+    // Live menu me sirf ye dikhte hain (index): Silk Ribbon, Deep Space, Midnight
+    val LIVE_MENU = listOf(0, 1, 5)
     val LIVE_NAMES = listOf(
         "Silk Ribbon Live", "Deep Space Live", "Silver Ribbon Live (light)",
         "Bloom Live (iOS style)", "Sunset Live (iOS style)", "Midnight Live (iOS style)"
@@ -377,6 +380,162 @@ object WallArt {
         val lw = w / 4
         val lh = h / 4
         return upscale(toBitmap(satinPixels(lw, lh, p, 0f), lw, lh), w, h)
+    }
+
+    // ---------- Design wallpapers: Marble, Topo, Pulse ----------
+    private fun vignette(u: Float, v: Float, vy: Float): Float {
+        // u, vy = 0..1 screen position; v unused (same pattern as prototype)
+        return 1f - 0.45f * ((u - 0.5f) * (u - 0.5f) * 2f + (vy - 0.5f) * (vy - 0.5f) * 1.3f)
+    }
+
+    // col = vein ka rang, bg0/bg1 = upar/neeche ka kaala
+    fun marbleSmall(lw: Int, lh: Int, col: IntArray, seed: Int, bg0: IntArray, bg1: IntArray): Bitmap {
+        val px = IntArray(lw * lh)
+        val fw = lw.toFloat()
+        for (y in 0 until lh) {
+            val v = y / fw
+            val vy = y.toFloat() / lh
+            for (x in 0 until lw) {
+                val u = x / fw
+                val q = fbm(u * 1.3f, v * 1.3f, seed, 4)
+                val r = fbm(u * 2.0f + q * 2.2f + 3.1f, v * 2.0f + q * 2.2f + 1.7f, seed + 1, 5)
+                val f = sin((u * 2.2f + v * 1.1f) * 3.0f + r * 9.0f)
+                val vein = exp(-(abs(f) * 9.0f).pow(1.4f))
+                val f2 = sin((u * 1.5f - v * 2.0f) * 3.5f + r * 11.0f + 2.0f)
+                val vein2 = exp(-(abs(f2) * 14.0f).pow(1.4f)) * 0.45f
+                val glow = exp(-abs(f) * 2.2f) * 0.10f * 0.5f
+                val k = vein + vein2 + glow
+                val vg = vignette(u, v, vy)
+                val rr = (bg0[0] * (1f - vy) + bg1[0] * vy + col[0] * k) * vg
+                val gg = (bg0[1] * (1f - vy) + bg1[1] * vy + col[1] * k) * vg
+                val bb = (bg0[2] * (1f - vy) + bg1[2] * vy + col[2] * k) * vg
+                px[y * lw + x] = pack(rr, gg, bb)
+            }
+        }
+        return toBitmap(px, lw, lh)
+    }
+
+    private fun topoH(u: Float, v: Float, seed: Int): Float = fbm(u * 1.5f + 2f, v * 1.5f + 5f, seed, 5)
+
+    fun topoSmall(lw: Int, lh: Int, seed: Int, c1: IntArray, c2: IntArray): Bitmap {
+        val px = IntArray(lw * lh)
+        val fw = lw.toFloat()
+        val e = 1f / fw
+        val levels = 22f
+        for (y in 0 until lh) {
+            val v = y / fw
+            val vy = y.toFloat() / lh
+            for (x in 0 until lw) {
+                val u = x / fw
+                val hh = topoH(u, v, seed)
+                val hx = (topoH(u + e, v, seed) - hh) / e
+                val hy = (topoH(u, v + e, seed) - hh) / e
+                val g = sqrt(hx * hx + hy * hy) + 1e-6f
+                val sc = hh * levels
+                val fr = sc - floor(sc)
+                val dmin = min(fr, 1f - fr)
+                val d = dmin / (g * levels / fw)
+                var line = (1.5f - d / 0.9f).coerceIn(0f, 1f)
+                val major = (floor(sc + 0.5f).toInt() % 5) == 0
+                line *= if (major) 1f else 0.5f
+                val t = ((hh - 0.25f) / 0.5f).coerceIn(0f, 1f)
+                val vg = vignette(u, v, vy)
+                val rr = (3f * (1f - vy) + 8f * vy + line * (c1[0] * (1f - t) + c2[0] * t) * 0.9f) * vg
+                val gg = (5f * (1f - vy) + 10f * vy + line * (c1[1] * (1f - t) + c2[1] * t) * 0.9f) * vg
+                val bb = (10f * (1f - vy) + 22f * vy + line * (c1[2] * (1f - t) + c2[2] * t) * 0.9f) * vg
+                px[y * lw + x] = pack(rr, gg, bb)
+            }
+        }
+        return toBitmap(px, lw, lh)
+    }
+
+    // Pulse lines: ek ke upar ek, neeche wali upar wali ko dhakti hai
+    fun pulseStatic(w: Int, h: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(0xFF030309.toInt())
+        val fw = w.toFloat()
+        val fh = h.toFloat()
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        fill.style = Paint.Style.FILL
+        fill.color = 0xFF030309.toInt()
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG)
+        stroke.style = Paint.Style.STROKE
+        stroke.strokeWidth = fw / 270f
+        stroke.strokeJoin = Paint.Join.ROUND
+        val rows = 58
+        val pts = 220
+        val y0 = fh * 0.14f
+        val y1 = fh * 0.90f
+        val cs = floatArrayOf(0.30f, 0.52f, 0.70f)
+        val ws = floatArrayOf(0.07f, 0.05f, 0.08f)
+        val amps = floatArrayOf(1.0f, 1.4f, 0.9f)
+        val path = Path()
+        val fillPath = Path()
+        val pi = PI.toFloat()
+        for (i in 0 until rows) {
+            val k = i / (rows - 1f)
+            val yb = y0 + (y1 - y0) * k
+            val amp = fh * 0.075f * (0.35f + 0.65f * max(0f, sin(k * pi)))
+            path.reset()
+            for (j in 0..pts) {
+                val uu = j.toFloat() / pts
+                var bump = 0f
+                for (m in 0 until 3) {
+                    val cc = cs[m] + 0.05f * sin(k * 6f + m * 2f)
+                    val z = (uu - cc) / ws[m]
+                    bump += amps[m] * exp(-z * z)
+                }
+                val n = vnoise(uu * 18f + i * 3.1f, i * 0.7f, 3) - 0.5f
+                val y = yb - amp * bump * (0.8f + n) + fh * 0.004f * n
+                val x = uu * fw
+                if (j == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            fillPath.set(path)
+            fillPath.lineTo(fw, fh)
+            fillPath.lineTo(0f, fh)
+            fillPath.close()
+            c.drawPath(fillPath, fill)
+            val r: Float
+            val g: Float
+            val b: Float
+            if (k < 0.5f) {
+                val t = k / 0.5f
+                r = 90f + (220f - 90f) * t
+                g = 110f + (90f - 110f) * t
+                b = 255f + (230f - 255f) * t
+            } else {
+                val t = (k - 0.5f) / 0.5f
+                r = 220f + (255f - 220f) * t
+                g = 90f + (180f - 90f) * t
+                b = 230f + (120f - 230f) * t
+            }
+            stroke.color = pack(r, g, b)
+            c.drawPath(path, stroke)
+        }
+        return bmp
+    }
+
+    fun marbleStatic(w: Int, h: Int, kind: Int): Bitmap {
+        val lw = w / 2
+        val lh = h / 2
+        val small = when (kind) {
+            0 -> marbleSmall(lw, lh, intArrayOf(255, 205, 120), 4, intArrayOf(4, 4, 6), intArrayOf(14, 13, 18))
+            1 -> marbleSmall(lw, lh, intArrayOf(190, 200, 225), 7, intArrayOf(3, 4, 8), intArrayOf(12, 14, 22))
+            else -> marbleSmall(lw, lh, intArrayOf(150, 120, 255), 11, intArrayOf(4, 3, 8), intArrayOf(12, 10, 24))
+        }
+        return upscale(small, w, h)
+    }
+
+    fun topoStatic(w: Int, h: Int, ember: Boolean): Bitmap {
+        val lw = w / 2
+        val lh = h / 2
+        val small = if (ember) {
+            topoSmall(lw, lh, 8, intArrayOf(255, 150, 90), intArrayOf(255, 70, 140))
+        } else {
+            topoSmall(lw, lh, 6, intArrayOf(60, 200, 190), intArrayOf(150, 100, 255))
+        }
+        return upscale(small, w, h)
     }
 
     // ---------- Stars ----------
